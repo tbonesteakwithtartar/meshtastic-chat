@@ -1641,6 +1641,16 @@ class ReplyPopup : public tessera::Popup {
     const int key_h = std::max(tui::mm(8), tui::line_height(Font::BODY_LARGE) + gap * 2);
     width_ = c.width;
 
+    // A solid panel under everything, so the popup reads on every look, also a see-through one: one under the first
+    // row, short of the close key in the top right, and one under the message and the keys (sized at the end).
+    for (int i = 0; i < 2; i++) {
+      panels_[i] = tui::block(c.parent, theme::CARD);
+      lv_obj_set_style_radius(panels_[i], gap * 2, 0);
+    }
+    lv_obj_set_pos(panels_[0], 0, 0);
+    lv_obj_set_size(panels_[0], std::max(c.key, c.width - c.corner), c.key);
+    paint_panels();
+
     // The first row: the avatar as large as the close key, and the name, on one line with the key.
     avatar_ = tui::block(c.parent, theme::CARD);
     lv_obj_set_pos(avatar_, 0, 0);
@@ -1701,6 +1711,8 @@ class ReplyPopup : public tessera::Popup {
     lv_obj_set_width(sent_, c.width);
     lv_obj_set_style_text_align(sent_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_add_flag(sent_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_pos(panels_[1], 0, c.key + gap);
+    lv_obj_set_size(panels_[1], c.width, y + key_h - c.key - gap);
   }
 
   void on_tick(uint32_t) override {
@@ -1709,6 +1721,7 @@ class ReplyPopup : public tessera::Popup {
   }
 
   void on_theme() override {
+    paint_panels();
     paint_avatar(avatar_);
     tui::set_color(letters_, theme::INSTRUMENT_INK);
     tui::set_color(title_, theme::INK);
@@ -1753,6 +1766,16 @@ class ReplyPopup : public tessera::Popup {
   lv_obj_t *avatar_{nullptr}, *letters_{nullptr}, *title_{nullptr}, *body_{nullptr}, *sent_{nullptr};
   lv_obj_t *chips_[QUICK + 1]{};
   lv_obj_t *chip_labels_[QUICK + 1]{};
+  lv_obj_t *panels_[2]{};
+
+  void paint_panels() {
+    for (lv_obj_t *p : panels_) {
+      if (p == nullptr)
+        continue;
+      flat(p, tui::card_color());
+      lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);  // solid, whatever the look does with the card
+    }
+  }
 };
 
 // ---- The plugin -----------------------------------------------------------------------------------------------

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 - 2026-12-05
+- The popup has a solid panel under its words and keys, so it reads on a see-through look (a glass theme), where
+  the page behind used to show through it.
+
 ## 0.7.0 - 2026-12-05
 - **The Nodes list fills itself**: every channel of your gateway by its own name, and every node the Meshtastic
   integration knows, besides the ones in your config file. The gateway itself is left out.

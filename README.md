@@ -1,4 +1,4 @@
-# Meshtastic chat for Tessera (version 0.7.0)
+# Meshtastic chat for Tessera (version 0.7.1)
 
 Chat on your Meshtastic mesh from a Tessera screen, the way you chat on a phone.
 
