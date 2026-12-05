@@ -43,7 +43,11 @@
     "shift": "Shift",
     "symbols": "#+=",
     "setting_popup": "Mesh chat popup",
-    "setting_sound": "Mesh chat sound"
+    "setting_sound": "Mesh chat sound",
+    "edit": "Edit",
+    "done": "Done",
+    "delete": "Delete",
+    "confirm_delete": "Sure?"
   },
   "app": {
     "name": "Meshtastic chat",

@@ -11,6 +11,8 @@
 #   sensor.mesh_inbox       the newest message, a reaction or a delivery report, one at a time
 #   sensor.mesh_directory   channels and nodes to chat with, and the status of each node
 #   sensor.mesh_log         the last 48 messages, kept across restarts (the history above comes from it)
+#   sensor.mesh_seen        when each node was last heard, its SNR, hops and battery, from every packet
+#   script.mesh_forget      the screen deletes a chat with it (from the log too)
 #
 # Delivery reports ("Delivered") need the integration's Mesh Chat to be on for the gateway; without it a message
 # you send stays "Sent".
@@ -67,6 +69,27 @@ script:
           ref: 0
           status: ""
           text: "{{ text }}"
+
+  # Delete a chat: from the screens and from the log, so it does not come back after a restart.
+  mesh_forget:
+    alias: Mesh forget
+    mode: queued
+    fields:
+      conversation:
+        required: true
+        selector:
+          text:
+    sequence:
+      - event: mesh_chat
+        event_data:
+          kind: forget
+          key: "{{ conversation }}"
+          sender: ""
+          node: 0
+          id: 0
+          ref: 0
+          status: ""
+          text: ""
 
   # The last messages of one chat (conversation c0, n123...), newest first, each text in pieces of at most 47 bytes as
   # the screen takes them. Without a conversation: the newest message of each chat, for the list.
@@ -274,6 +297,8 @@ template:
               {%- set entry = {'k': d.key | string, 's': d.sender | default('') | string, 't': now().timestamp() | int,
                                'i': d.id | int(0), 'm': (d.text | string)[:200], 'st': '', 'r': ''} -%}
               {{ (old + [entry])[-48:] }}
+            {%- elif kind == 'forget' -%}
+              {{ old | rejectattr('k', 'eq', d.key | string) | list }}
             {%- else -%}
               {#- the one message this is about: the newest that fits -#}
               {%- set ns = namespace(at=-1) -%}
@@ -313,7 +338,7 @@ template:
       - trigger: event
         event_type: mesh_chat_show
       - trigger: time_pattern
-        minutes: "/5"
+        minutes: "/2"
     actions:
       - variables:
           mesh: *mesh
@@ -337,6 +362,16 @@ template:
                 {%- endif -%}
                 {%- set ns.st = dict(ns.st, **{node: cur}) -%}
               {%- endfor -%}
+            {%- endfor -%}
+            {#- and what every packet says (sensor.mesh_seen), for every node: the newer of the two wins -#}
+            {%- for id, x in (state_attr('sensor.mesh_seen', 'seen') or {}).items() -%}
+              {%- set cur = ns.st.get(id | string, {}) -%}
+              {%- set newer = x.get('t', 0) >= cur.get('l', 0) -%}
+              {%- set cur = dict(cur, l=[x.get('t', 0), cur.get('l', 0)] | max) -%}
+              {%- if x.get('b') is not none and (newer or cur.get('b') is none) -%}{%- set cur = dict(cur, b=x.b) -%}{%- endif -%}
+              {%- if x.get('s') is not none and (newer or cur.get('s') is none) -%}{%- set cur = dict(cur, s=x.s) -%}{%- endif -%}
+              {%- if x.get('h') is not none and (newer or cur.get('h') is none) -%}{%- set cur = dict(cur, h=x.h) -%}{%- endif -%}
+              {%- set ns.st = dict(ns.st, **{(id | string): cur}) -%}
             {%- endfor -%}
             {{ ns.st }}
     sensor:
@@ -424,9 +459,65 @@ template:
             {%- endfor -%}
             {{ ns.out[:24] }}
           status: >-
+            {%- set listed = (this.attributes.get('entries', []) if this is defined and this.attributes is defined else []) | list -%}
             {%- set ns = namespace(out=[]) -%}
-            {%- for id, st in status.items() if id | int(0) != g -%}
+            {%- for id, st in status.items() if id | int(0) != g and ns.out | length < 24 -%}
               {%- set ns.out = ns.out + ['n%s|%s|%s|%s|%s' % (id, st.get('b', ''), st.get('s', ''), st.get('h', ''),
                                                               st.get('l', ''))] -%}
             {%- endfor -%}
-            {{ ns.out[:24] }}
+            {#- the listed nodes first, so they have theirs when there are more than 24 -#}
+            {%- set keys = listed | map('regex_replace', '\\|.*$', '') | list -%}
+            {{ ((ns.out | select('search', '^(' ~ (keys | join('|') if keys else 'none') ~ ')\\|') | list)
+               + (ns.out | reject('search', '^(' ~ (keys | join('|') if keys else 'none') ~ ')\\|') | list))[:24] }}
+
+  # When each node was last heard, its SNR and hops (from every packet the gateway hears) and its battery (from its
+  # telemetry), for every node, not only the ones the integration makes a device for. At most once in 2 minutes per
+  # node, the 150 heard most recently.
+  - triggers:
+      - trigger: event
+        event_type: meshtastic_api_packet
+        id: packet
+        variables:
+          mesh: *mesh
+      - trigger: event
+        event_type: meshtastic_api_telemetry
+        id: telemetry
+        variables:
+          mesh: *mesh
+    conditions:
+      - condition: template
+        value_template: >-
+          {%- set n = trigger.event.data.node | int(0) -%}
+          {%- set prev = (this.attributes.get('seen', {}) if this is defined and this.attributes is defined else {}) -%}
+          {%- set d = trigger.event.data.data if trigger.event.data.data is mapping else {} -%}
+          {{ n > 0 and n != mesh.gateway | int(0) and
+             ((trigger.id == 'telemetry' and d.batteryLevel is defined)
+              or now().timestamp() - prev.get(n | string, {}).get('t', 0) > 120) }}
+    sensor:
+      - name: Mesh seen
+        unique_id: mesh_chat_seen
+        state: "{{ (this.attributes.get('seen', {}) if this is defined and this.attributes is defined else {}) | length }}"
+        attributes:
+          seen: >-
+            {%- set prev = dict(this.attributes.get('seen', {}) if this is defined and this.attributes is defined else {}) -%}
+            {%- set n = trigger.event.data.node | int(0) | string -%}
+            {%- set d = trigger.event.data.data if trigger.event.data.data is mapping else {} -%}
+            {%- set cur = dict(prev.get(n, {}), t=now().timestamp() | int) -%}
+            {%- if trigger.id == 'telemetry' -%}
+              {%- if d.batteryLevel is defined -%}{%- set cur = dict(cur, b=[d.batteryLevel | int(0), 100] | min) -%}{%- endif -%}
+            {%- else -%}
+              {%- if d.rxSnr is defined -%}{%- set cur = dict(cur, s=d.rxSnr | float(0) | round(1)) -%}{%- endif -%}
+              {%- if d.hopStart is defined and d.hopStart | int(0) > 0 -%}
+                {%- set cur = dict(cur, h=[d.hopStart | int(0) - d.hopLimit | default(0) | int(0), 0] | max) -%}
+              {%- endif -%}
+            {%- endif -%}
+            {%- set all = dict(prev, **{n: cur}) -%}
+            {%- if all | length > 150 -%}
+              {%- set ns = namespace(out={}) -%}
+              {%- for k, v in (all.items() | sort(attribute='1.t', reverse=true))[:150] -%}
+                {%- set ns.out = dict(ns.out, **{k: v}) -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}
+              {{ all }}
+            {%- endif -%}

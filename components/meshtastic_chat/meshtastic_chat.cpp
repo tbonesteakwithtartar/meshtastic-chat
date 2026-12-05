@@ -17,6 +17,7 @@ namespace tui = tessera::ui;
 static const char *const QUICK_IDS[QUICK] = {"q1", "q2", "q3"};
 static const char *const PARTS[] = {"p1", "p2", "p3", "p4", "p5"};
 static const char *const SEND_ACTION = "script.mesh_send";
+static const char *const FORGET_ACTION = "script.mesh_forget";
 static const char *const HISTORY_COMMAND = "call_service:script.mesh_history";
 
 // Copies a text into a fixed place, and never cuts a character in half.
@@ -202,6 +203,13 @@ static void add_status(Store &s, const std::string &key, const std::string &stat
   }
 }
 
+// Take a chat off this screen (deleted here or on another screen).
+static void forget(Store &s, const char *key) {
+  Conversation *c = find(s, key);
+  if (c != nullptr)
+    memset(c, 0, sizeof *c);
+}
+
 static void read_message(MeshtasticChat *plugin, Store &s, JsonObjectConst e) {
   s.saw_messages = true;
   s.too_large = as_text(e["wait"]) == "too_large";
@@ -222,7 +230,9 @@ static void read_message(MeshtasticChat *plugin, Store &s, JsonObjectConst e) {
     return;
   const std::string kind = as_text(attributes["kind"]);
   const std::string text = joined(attributes);
-  if (kind == "status") {
+  if (kind == "forget") {
+    forget(s, key.c_str());
+  } else if (kind == "status") {
     add_status(s, key, as_text(attributes["status"]), text);
   } else if (kind == "react") {
     if (!text.empty())
@@ -559,8 +569,9 @@ static std::string initials(const std::string &name, bool channel) {
 }
 
 // ---- The tile -----------------------------------------------------------------------------------------------
-// The newest chat as a phone's notification: its avatar and name, a blue badge with what is unread, the last
-// message, and its time.
+// A large tile (room for three chats or more) is the list of chats itself, as a phone's messages app opens: a tap on a
+// chat opens it. A smaller one is the newest chat as a phone's notification: its avatar and name, a blue badge with
+// what is unread, the last message, and its time.
 
 class InboxTile : public tessera::Tile {
  public:
@@ -574,42 +585,19 @@ class InboxTile : public tessera::Tile {
     for (int i = 0; i < QUICK; i++)
       copy(store_->quick[i], std::string(c.options[QUICK_IDS[i]] | ""));
 
-    const int gap = tui::mm(1);
+    gap_ = tui::mm(1);
     const int title_h = tui::line_height(Font::TITLE);
     const int body_h = tui::line_height(Font::BODY);
-    const int av = std::min(title_h + gap * 3, c.height / 3);
-    const int badge_w = tui::text_width("99", Font::BODY) + gap * 4;
-
-    avatar_ = tui::block(c.parent, theme::CARD);
-    lv_obj_set_pos(avatar_, 0, 0);
-    lv_obj_set_size(avatar_, av, av);
-    round(avatar_);
-    letters_ = tui::label(c.parent, Font::TITLE, theme::INSTRUMENT_INK);
-    lv_obj_set_pos(letters_, 0, (av - title_h) / 2);
-    lv_obj_set_width(letters_, av);
-    lv_obj_set_style_text_align(letters_, LV_TEXT_ALIGN_CENTER, 0);
-
-    title_ = tui::label(c.parent, Font::TITLE, theme::INK);
-    lv_obj_set_pos(title_, av + gap * 2, (av - title_h) / 2);
-    lv_obj_set_width(title_, c.width - av - gap * 3 - badge_w);
-
-    badge_ = tui::block(c.parent, theme::ACCENT);
-    lv_obj_set_pos(badge_, c.width - badge_w, (av - body_h) / 2);
-    lv_obj_set_size(badge_, badge_w, body_h);
-    round(badge_);
-    count_ = tui::label(c.parent, Font::BODY, theme::ON_ACCENT);
-    lv_obj_set_pos(count_, c.width - badge_w, (av - body_h) / 2);
-    lv_obj_set_width(count_, badge_w);
-    lv_obj_set_style_text_align(count_, LV_TEXT_ALIGN_CENTER, 0);
-
-    body_ = tui::text(c.parent, Font::BODY, theme::INK_SOFT);
-    lv_obj_set_pos(body_, 0, av + gap * 2);
-    lv_obj_set_size(body_, c.width, std::max(body_h, c.height - av - gap * 2 - body_h));
-    hint_ = tui::label(c.parent, Font::BODY, theme::MUTED);
-    lv_obj_set_pos(hint_, 0, c.height - body_h);
-    lv_obj_set_width(hint_, c.width);
-    lv_obj_set_style_text_align(hint_, LV_TEXT_ALIGN_RIGHT, 0);
-    paint_avatar(avatar_);
+    row_h_ = std::max(tui::mm(10), title_h + body_h + gap_ * 2);
+    width_ = c.width;
+    list_ = c.height >= row_h_ * 3;  // room for three chats: the tile is the list itself
+    if (list_) {
+      rows_ = std::min(TILE_ROWS, c.height / row_h_);
+      row_h_ = c.height / rows_;
+      build_list(c.parent, title_h, body_h);
+    } else {
+      build_summary(c.parent, title_h, body_h, c.height);
+    }
     refresh();
   }
 
@@ -621,6 +609,18 @@ class InboxTile : public tessera::Tile {
   void on_tick(uint32_t) override { refresh(); }
 
   void on_theme() override {
+    if (list_) {
+      for (int r = 0; r < rows_; r++) {
+        paint_avatar(rows_of_[r].avatar);
+        tui::set_color(rows_of_[r].letters, theme::INSTRUMENT_INK);
+        tui::set_color(rows_of_[r].title, theme::INK);
+        tui::set_color(rows_of_[r].sub, theme::MUTED);
+        tui::set_fill(rows_of_[r].dot, Tone::NORMAL, theme::ACCENT);
+        lv_obj_set_style_bg_color(rows_of_[r].line, grey(40, 50), 0);
+      }
+      tui::set_color(hint_, theme::INK_SOFT);
+      return;
+    }
     tui::set_color(title_, theme::INK);
     tui::set_color(body_, theme::INK_SOFT);
     tui::set_color(hint_, theme::MUTED);
@@ -630,12 +630,153 @@ class InboxTile : public tessera::Tile {
     paint_avatar(avatar_);
   }
 
+  // On the list: the chat that was tapped, straight away. Elsewhere: the chats.
   void on_tap() override {
+    if (list_) {
+      const tessera::Point p = tessera::tap_point();
+      const int r = p.y >= 0 ? p.y / row_h_ : -1;
+      if (r >= 0 && r < rows_ && shown_[r] >= 0)
+        snprintf(store_->open_key, sizeof store_->open_key, "%s", store_->conversations[shown_[r]].key);
+    }
     tessera::open_card(plugin_->plugin_id(), "chat", "", tile_, name_[0] ? name_ : plugin_->text("title"));
   }
 
  private:
+  static constexpr int TILE_ROWS = 6;
+  struct Row {
+    lv_obj_t *dot, *avatar, *letters, *title, *sub, *time, *line;
+  };
+
+  void build_list(lv_obj_t *parent, int title_h, int body_h) {
+    const int dot = std::max(6, gap_ * 2);
+    const int margin = dot + gap_ * 2;
+    const int av = std::min(row_h_ - gap_ * 2, tui::mm(11));
+    const int text_x = margin + av + gap_ * 2;
+    const int time_w = tui::text_width("Wed 30 Sep", Font::BODY);
+    text_x_ = text_x;
+    for (int r = 0; r < rows_; r++) {
+      const int y = r * row_h_;
+      const int title_y = y + (row_h_ - title_h - body_h) / 2;
+      Row &w = rows_of_[r];
+      w.dot = tui::block(parent, theme::ACCENT);
+      lv_obj_set_pos(w.dot, 0, y + (row_h_ - dot) / 2);
+      lv_obj_set_size(w.dot, dot, dot);
+      round(w.dot);
+      w.avatar = tui::block(parent, theme::CARD);
+      lv_obj_set_pos(w.avatar, margin, y + (row_h_ - av) / 2);
+      lv_obj_set_size(w.avatar, av, av);
+      round(w.avatar);
+      paint_avatar(w.avatar);
+      w.letters = tui::label(parent, Font::TITLE, theme::INSTRUMENT_INK);
+      lv_obj_set_pos(w.letters, margin, y + (row_h_ - title_h) / 2);
+      lv_obj_set_width(w.letters, av);
+      lv_obj_set_style_text_align(w.letters, LV_TEXT_ALIGN_CENTER, 0);
+      w.title = tui::label(parent, Font::TITLE, theme::INK);
+      lv_obj_set_pos(w.title, text_x, title_y);
+      lv_obj_set_width(w.title, width_ - text_x - time_w - gap_);
+      w.time = tui::label(parent, Font::BODY, theme::MUTED);
+      lv_obj_set_pos(w.time, width_ - time_w, title_y + (title_h - body_h) / 2);
+      lv_obj_set_width(w.time, time_w);
+      lv_obj_set_style_text_align(w.time, LV_TEXT_ALIGN_RIGHT, 0);
+      w.sub = tui::label(parent, Font::BODY, theme::MUTED);
+      lv_obj_set_pos(w.sub, text_x, title_y + title_h);
+      lv_obj_set_width(w.sub, width_ - text_x);
+      w.line = tui::block(parent, theme::CARD);
+      lv_obj_set_pos(w.line, text_x, y + row_h_ - 1);
+      lv_obj_set_size(w.line, width_ - text_x, 1);
+      lv_obj_set_style_radius(w.line, 0, 0);
+      lv_obj_set_style_bg_color(w.line, grey(40, 50), 0);
+    }
+    hint_ = tui::text(parent, Font::BODY, theme::INK_SOFT);
+    lv_obj_set_pos(hint_, 0, 0);
+    lv_obj_set_size(hint_, width_, body_h * 3);
+  }
+
+  void build_summary(lv_obj_t *parent, int title_h, int body_h, int height) {
+    const int av = std::min(title_h + gap_ * 3, height / 3);
+    const int badge_w = tui::text_width("99", Font::BODY) + gap_ * 4;
+    avatar_ = tui::block(parent, theme::CARD);
+    lv_obj_set_pos(avatar_, 0, 0);
+    lv_obj_set_size(avatar_, av, av);
+    round(avatar_);
+    letters_ = tui::label(parent, Font::TITLE, theme::INSTRUMENT_INK);
+    lv_obj_set_pos(letters_, 0, (av - title_h) / 2);
+    lv_obj_set_width(letters_, av);
+    lv_obj_set_style_text_align(letters_, LV_TEXT_ALIGN_CENTER, 0);
+    title_ = tui::label(parent, Font::TITLE, theme::INK);
+    lv_obj_set_pos(title_, av + gap_ * 2, (av - title_h) / 2);
+    lv_obj_set_width(title_, width_ - av - gap_ * 3 - badge_w);
+    badge_ = tui::block(parent, theme::ACCENT);
+    lv_obj_set_pos(badge_, width_ - badge_w, (av - body_h) / 2);
+    lv_obj_set_size(badge_, badge_w, body_h);
+    round(badge_);
+    count_ = tui::label(parent, Font::BODY, theme::ON_ACCENT);
+    lv_obj_set_pos(count_, width_ - badge_w, (av - body_h) / 2);
+    lv_obj_set_width(count_, badge_w);
+    lv_obj_set_style_text_align(count_, LV_TEXT_ALIGN_CENTER, 0);
+    body_ = tui::text(parent, Font::BODY, theme::INK_SOFT);
+    lv_obj_set_pos(body_, 0, av + gap_ * 2);
+    lv_obj_set_size(body_, width_, std::max(body_h, height - av - gap_ * 2 - body_h));
+    hint_ = tui::label(parent, Font::BODY, theme::MUTED);
+    lv_obj_set_pos(hint_, 0, height - body_h);
+    lv_obj_set_width(hint_, width_);
+    lv_obj_set_style_text_align(hint_, LV_TEXT_ALIGN_RIGHT, 0);
+    paint_avatar(avatar_);
+  }
+
+  static void show(lv_obj_t *o, bool on) {
+    if (on)
+      lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else
+      lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+  }
+
   void refresh() {
+    if (list_)
+      refresh_list();
+    else
+      refresh_summary();
+  }
+
+  void refresh_list() {
+    int order[CONVERSATIONS];
+    int n = 0;
+    for (int i = 0; i < CONVERSATIONS; i++) {
+      if (store_->conversations[i].used)
+        order[n++] = i;
+    }
+    std::sort(order, order + n,
+              [this](int a, int b) { return store_->conversations[a].last > store_->conversations[b].last; });
+    for (int r = 0; r < rows_; r++) {
+      Row &w = rows_of_[r];
+      const bool on = r < n;
+      shown_[r] = on ? order[r] : -1;
+      for (lv_obj_t *o : {w.avatar, w.letters, w.title, w.sub, w.time, w.line})
+        show(o, on);
+      if (!on) {
+        show(w.dot, false);
+        continue;
+      }
+      const Conversation &c = store_->conversations[order[r]];
+      const std::string name = name_of(plugin_, *store_, c);
+      tui::set_text(w.title, name);
+      tui::set_text(w.letters, initials(name, c.key[0] == 'c'));
+      tui::set_text(w.sub, c.count > 0 ? line_of(plugin_, c.history[c.count - 1]) : std::string(plugin_->text("empty")));
+      const std::string time = c.count > 0 ? when(c.history[c.count - 1].at) : std::string();
+      tui::set_text(w.time, time);
+      // The name takes the room the time leaves.
+      lv_obj_set_width(w.title, width_ - text_x_ - tui::text_width(time, Font::BODY) - gap_ * 2);
+      show(w.dot, c.unread > 0);
+    }
+    std::string hint;
+    if (store_->too_large)
+      hint = plugin_->text("too_large");
+    else if (n == 0)
+      hint = plugin_->text(store_->saw_messages ? "no_chats" : "none");
+    tui::set_text(hint_, hint);
+  }
+
+  void refresh_summary() {
     const Conversation *latest = nullptr;
     int unread = 0;
     for (const Conversation &c : store_->conversations) {
@@ -665,18 +806,17 @@ class InboxTile : public tessera::Tile {
     tui::set_text(hint_, hint);
     tui::set_text(letters_, letters);
     tui::set_text(count_, unread > 0 ? std::to_string(unread) : std::string());
-    for (lv_obj_t *o : {badge_, count_}) {
-      if (unread > 0)
-        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
-      else
-        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-    }
+    show(badge_, unread > 0);
+    show(count_, unread > 0);
   }
 
   MeshtasticChat *plugin_;
   Store *store_{nullptr};
   char name_[48]{};
-  int tile_{-1};
+  int tile_{-1}, gap_{0}, row_h_{0}, rows_{0}, width_{0}, text_x_{0};
+  bool list_{false};
+  Row rows_of_[TILE_ROWS]{};
+  int shown_[TILE_ROWS]{};
   lv_obj_t *avatar_{nullptr}, *letters_{nullptr}, *title_{nullptr}, *badge_{nullptr}, *count_{nullptr};
   lv_obj_t *body_{nullptr}, *hint_{nullptr};
 };
@@ -756,6 +896,8 @@ class ChatCard : public tessera::Card {
     const Button *b = hit(tessera::tap_point());
     if (b == nullptr)
       return;
+    if (b->action != DELETE_ROW)
+      confirm_row_ = -1;
     switch (b->action) {
       case TAB:
         if (b->index == 0)
@@ -766,8 +908,23 @@ class ChatCard : public tessera::Card {
           enter(chat()->key);
         break;
       case OPEN_ROW:
-        open_row(b->index);
+        if (!editing_)
+          open_row(b->index);
         break;
+      case EDIT:
+        editing_ = !editing_;
+        break;
+      case DELETE_ROW:  // a first tap asks, a second deletes
+        if (confirm_row_ == b->index && shown_[b->index] >= 0) {
+          const Conversation &c = store_->conversations[shown_[b->index]];
+          plugin_->delete_chat(c.key);
+          confirm_row_ = -1;
+          render();
+          return;
+        }
+        confirm_row_ = b->index;
+        render();
+        return;
       case UP:
         if (page() > 0)
           page()--;
@@ -841,12 +998,15 @@ class ChatCard : public tessera::Card {
   static constexpr uint8_t CHATS = CHAT | KEYBOARD;
   static constexpr uint8_t EVERY = LISTS | CHATS;
 
-  enum Action : uint8_t { TAB, OPEN_ROW, UP, DOWN, QUICK_REPLY, TYPE, KEY, SPACE, BACKSPACE, MODE, SHIFT, SEND };
+  enum Action : uint8_t {
+    TAB, OPEN_ROW, UP, DOWN, EDIT, DELETE_ROW, QUICK_REPLY, TYPE, KEY, SPACE, BACKSPACE, MODE, SHIFT, SEND
+  };
 
   // How a block is painted (apply).
   enum Paint : uint8_t {
     ROLE,      // a role's fill, as set_fill gives it
     PLAIN,     // the card itself: a row, a key that is only words
+    DANGER,    // Delete: the colour of an alert
     TRACK,     // the segmented control's groove, and a segment that is not chosen
     SEGMENT,   // the chosen segment: raised out of the groove
     LINE,      // a hairline between rows
@@ -881,7 +1041,7 @@ class ChatCard : public tessera::Card {
     int part, x;
   };
   struct Row {
-    lv_obj_t *block, *dot, *avatar, *letters, *title, *sub, *time, *line;
+    lv_obj_t *block, *dot, *avatar, *letters, *title, *sub, *time, *line, *del, *del_label;
   };
   struct Bubble {
     lv_obj_t *tail, *block, *text, *name, *stamp, *react, *react_label;
@@ -922,6 +1082,10 @@ class ChatCard : public tessera::Card {
         break;
       case PLAIN:
         flat(o, card);
+        break;
+      case DANGER:
+        tui::set_fill(o, Tone::ALERT, theme::ACCENT);
+        lv_obj_set_style_bg_grad_dir(o, LV_GRAD_DIR_NONE, 0);
         break;
       case TRACK:
         flat(o, grey(20, 40));
@@ -1078,21 +1242,35 @@ class ChatCard : public tessera::Card {
                         time_w);
       lv_obj_set_style_text_align(r.time, LV_TEXT_ALIGN_RIGHT, 0);
       r.sub = add_line(LISTS, Font::BODY, theme::MUTED, text_x, title_y + title_h, width_ - text_x - pad_);
+      sub_x_ = text_x;
       r.line = add_block(LISTS, text_x, y + row_h - edge_, width_ - text_x, edge_, LINE, false);
       lv_obj_set_style_radius(r.line, 0, 0);
+      // Delete, at the right end of the row while editing (its tap comes before the row's).
+      const int del_w = std::max(tui::mm(16), tui::text_width(plugin_->text("delete"), Font::BODY_LARGE) + pad_ * 4);
+      del_w_ = del_w;
+      const int del_h = std::min(row_h - gap_ * 2, std::max(tui::mm(8), key_line_ + gap_ * 2));
+      r.del = add_block(LIST, width_ - pad_ - del_w, y + (row_h - del_h) / 2, del_w, del_h, DANGER, true);
+      round(r.del);
+      r.del_label = add_line(LIST, Font::BODY_LARGE, theme::ON_ACCENT, width_ - pad_ - del_w,
+                             y + (row_h - key_line_) / 2, del_w);
+      lv_obj_set_style_text_align(r.del_label, LV_TEXT_ALIGN_CENTER, 0);
+      buttons_.push_back({width_ - pad_ - del_w, y, del_w + pad_, row_h, LIST, DELETE_ROW, i, r.del, r.del_label});
       buttons_.push_back({0, y, width_, row_h, LISTS, OPEN_ROW, i, r.block, nullptr});
     }
     list_hint_ = add_text(LISTS, theme::INK_SOFT, pad_, top_ + pad_, width_ - pad_ * 2, body_h_ * 3);
   }
 
   // Up and Down are words in the accent, as a phone's text keys; the dots between them say which page.
+  // Up, the page dots, Edit (on the chats) and Down, as a phone's text keys.
   void build_pager() {
     const int y = height_ - bar_h_;
-    const int w = width_ / 3;
+    const int w = width_ / 4;
     up_ = add_button(LISTS, UP, 0, 0, y, w, bar_h_, plugin_->text("up"), PLAIN, theme::ACCENT);
     page_label_ = add_line(LISTS, Font::BODY_LARGE, theme::INK, w, y + (bar_h_ - gap_ - key_line_) / 2, w);
     lv_obj_set_style_text_align(page_label_, LV_TEXT_ALIGN_CENTER, 0);
-    down_ = add_button(LISTS, DOWN, 0, w * 2, y, width_ - w * 2, bar_h_, plugin_->text("down"), PLAIN, theme::ACCENT);
+    add_button(LIST, EDIT, 0, w * 2, y, w, bar_h_, plugin_->text("edit"), PLAIN, theme::ACCENT);
+    edit_label_ = buttons_.data()[buttons_.size() - 1].label;
+    down_ = add_button(LISTS, DOWN, 0, w * 3, y, width_ - w * 3, bar_h_, plugin_->text("down"), PLAIN, theme::ACCENT);
   }
 
   void build_chat() {
@@ -1206,6 +1384,8 @@ class ChatCard : public tessera::Card {
 
   void show(View view) {
     view_ = view;
+    editing_ = false;
+    confirm_row_ = -1;
     if (view == LIST || view == NODES)
       store_->viewing[0] = 0;
     for (size_t i = 0; i < parts_.size(); i++) {
@@ -1342,8 +1522,13 @@ class ChatCard : public tessera::Card {
       shown_[r] = shown ? order[at] : -1;
       for (lv_obj_t *o : {row.block, row.avatar, row.letters, row.title, row.line})
         show_part(o, shown);
+      const bool del = shown && editing_ && view_ == LIST;
       show_part(row.sub, shown && !compact_);
-      show_part(row.time, shown && !compact_);
+      show_part(row.time, shown && !compact_ && !del);
+      show_part(row.del, del);
+      show_part(row.del_label, del);
+      lv_obj_set_width(row.sub, width_ - sub_x_ - pad_ - (del ? del_w_ + pad_ : 0));  // stops short of Delete
+      tui::set_text(row.del_label, plugin_->text(confirm_row_ == r ? "confirm_delete" : "delete"));
       int unread = 0;
       if (!shown) {
         show_part(row.dot, false);
@@ -1398,6 +1583,7 @@ class ChatCard : public tessera::Card {
       where = std::to_string(page() + 1) + " / " + std::to_string(pages);
     }
     tui::set_text(page_label_, where);
+    tui::set_text(edit_label_, plugin_->text(editing_ ? "done" : "edit"));
   }
 
   void render_chat() {
@@ -1590,6 +1776,10 @@ class ChatCard : public tessera::Card {
   int current_{-1}, list_page_{0}, node_page_{0}, feedback_ticks_{0}, laid_{-1};
   View view_{LIST};
   bool numbers_{false};
+  bool editing_{false};    // the chats show Delete
+  int confirm_row_{-1};    // the row whose Delete was tapped once
+  int sub_x_{0}, del_w_{0};
+  lv_obj_t *edit_label_{nullptr};
   bool symbols_{false};
   bool shift_{false};
   bool sent_{false};
@@ -1861,6 +2051,15 @@ void MeshtasticChat::on_message(JsonObjectConst message) {
     return;
   for (size_t i = 0; i < stores_.size(); i++)
     read_history(*stores_.data()[i].store, answer);
+}
+
+void MeshtasticChat::delete_chat(const char *key) {
+  const std::string k = key;
+  for (size_t i = 0; i < stores_.size(); i++)
+    forget(*stores_.data()[i].store, k.c_str());
+  JsonDocument fields;
+  fields["conversation"] = k;
+  tessera::action(FORGET_ACTION, "", fields);  // out of the history too, so it does not come back
 }
 
 void MeshtasticChat::announce(Store &store, const Conversation &conversation, const Message &message) {

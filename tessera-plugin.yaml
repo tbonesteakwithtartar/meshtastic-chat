@@ -1,5 +1,5 @@
 id: meshtastic_chat
-version: 0.7.1
+version: 0.7.2
 api: "0.29"
 icon: bell
 maintainer: tbonesteakwithtartar
@@ -11,7 +11,7 @@ requires:
   psram: true
 flash_kb: 56
 permissions:
-  home_assistant_actions: [script.mesh_send]
+  home_assistant_actions: [script.mesh_send, script.mesh_forget]
   ha_commands: ["call_service:script.mesh_history"]
 settings:
   - { key: mesh_chat_popup, label: setting_popup, hint: setting_popup_hint }
@@ -24,7 +24,7 @@ tiles:
   - id: inbox
     name: tile_name
     sizes: { min: 2x2, max: 4x4 }
-    memory: 1100
+    memory: 4800
     options:
       - { id: messages, kind: entity, domains: [sensor], attributes: [kind, key, sender, id, ref, status, p1, p2, p3, p4, p5], label: messages_entity }
       - { id: nodes, kind: entity, domains: [sensor], attributes: [entries, status], label: nodes_entity }

@@ -1,13 +1,15 @@
-# Meshtastic chat for Tessera (version 0.7.1)
+# Meshtastic chat for Tessera (version 0.7.2)
 
 Chat on your Meshtastic mesh from a Tessera screen, the way you chat on a phone.
 
 ![The card, the popup and the keyboard](preview.png)
 
-- **The tile** shows your newest chat: who, the last message, its time and a badge with what is unread.
-- **Chats**: your conversations, newest first, with a blue dot while unread.
-- **Nodes**: every channel of your gateway and every node the Meshtastic integration knows, with battery, signal
-  (SNR), hops and when it was last heard. Tap one to start a chat.
+- **The tile** is your list of chats when it is large (room for three or more): tap a chat to open it. A smaller tile
+  shows the newest chat with a badge of what is unread.
+- **Chats**: your conversations, newest first, with a blue dot while unread. **Edit** lets you delete a chat (Delete,
+  then Sure?), from every screen and from Home Assistant's history.
+- **Nodes**: every channel of your gateway and every node the gateway hears, with when it was last heard, its signal
+  (SNR), hops and battery. Tap one to start a chat.
 - **A chat**: bubbles as in iMessage, yours on the right in blue. Reactions from the Meshtastic app show as a badge on
   the message, and your newest message says **Delivered**, **Sent** or **Not delivered**. Three quick replies and Type.
 - **The keyboard** lies along the bottom of the glass, with Shift (and a capital by itself at the start of a
@@ -106,8 +108,8 @@ plugin's details on the screen's Plugins tab) and in Home Assistant, and change 
 
 - **Delivered** needs the integration's **Mesh Chat** on for your gateway (the integration's options). Without it a
   message you send stays "Sent".
-- **Battery, SNR, hops, last heard** come for the nodes you chose in the integration's options (the nodes it makes a
-  device for). Other nodes show their id.
+- **Last heard, SNR and hops** come for every node from the packets the gateway hears (sensor.mesh_seen), from when
+  the package is in; **battery** from a node's telemetry, which most nodes send every half hour or so.
 
 ## Update from 0.6
 
@@ -142,12 +144,14 @@ plugin's details on the screen's Plugins tab) and in Home Assistant, and change 
 - The popup and the chime come when the tile hears of the message, which is while the tile's page is on the glass,
   or when you come back to it: put the tile on the page you look at most.
 - `sensor.mesh_log` holds up to 48 messages in one attribute (about 12 KB), which the recorder writes at every
-  message. To keep it out of the database, add to `configuration.yaml`:
+  message, and `sensor.mesh_seen` changes whenever a node is heard (at most every 2 minutes per node). To keep both
+  out of the database, add to `configuration.yaml`:
 
       recorder:
         exclude:
           entities:
             - sensor.mesh_log
+            - sensor.mesh_seen
 
   (merge it with a `recorder:` you have already).
 - The keyboard writes ASCII; 200 characters at most. On the 2.8-inch screen there is no room for the chat while the

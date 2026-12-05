@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.2 - 2026-12-05
+- **Last seen for every node**: Home Assistant now follows every packet the gateway hears (sensor.mesh_seen), so the
+  Nodes list shows when each node was last heard, its SNR and hops, and its battery from its telemetry, for all nodes,
+  not only the ones the integration makes a device for. Nodes heard most recently come first.
+- **The tile is the list of chats** when it has room for three: avatar, name, last message, time and a blue dot while
+  unread. A tap on a chat opens it. A smaller tile stays the newest chat with its badge.
+- **Delete chats**: Edit on the Chats list, then Delete on a chat and Sure? to confirm. It goes from every screen and
+  from Home Assistant's history (script.mesh_forget), so it does not come back after a restart.
+- New in the package, so download it again: sensor.mesh_seen and script.mesh_forget.
+
 ## 0.7.1 - 2026-12-05
 - The popup has a solid panel under its words and keys, so it reads on a see-through look (a glass theme), where
   the page behind used to show through it.

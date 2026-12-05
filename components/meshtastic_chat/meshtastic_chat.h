@@ -95,6 +95,8 @@ class MeshtasticChat : public Component, public tessera::Plugin {
   Store *store(int tile);
   // A message came in now (not from the history): the chime, and the popup for a direct message.
   void announce(Store &store, const Conversation &conversation, const Message &message);
+  // Delete a chat from every screen's store and from Home Assistant's history (script.mesh_forget).
+  void delete_chat(const char *key);
   // Ask Home Assistant for the last messages of one chat, or ("") for the newest message of each.
   void ask_history(const char *key);
   bool popup_wanted() const { return popup_on_ == nullptr || popup_on_->state; }
