@@ -44,7 +44,8 @@ struct Conversation {
 
 struct Entry {
   char key[12];
-  char label[40];
+  char label[40];  // the node's own name, as the mesh knows it
+  char nick[16];   // a nickname of your own (set on the screen with Edit), "" for none
   int8_t battery;  // %, -1 not known
   int8_t hops;     // -1 not known
   int16_t snr10;   // SNR in tenths of a dB, INT16_MIN not known
@@ -65,7 +66,8 @@ struct Store : public tessera::InPsram {
   bool primed{false};        // the inbox's state at start was taken as old, not as a new message
   char stamp[40]{};          // the state of the inbox sensor last taken in
   char viewing[12]{};        // key of the chat open on the card now, "" for none
-  char open_key[12]{};       // the chat the card opens with next (from the popup), "" for the list
+  char open_key[12]{};       // the chat the card opens with next (from the popup or the page), "" for the list
+  bool naming{false};        // ... and the card opens it to give that node a nickname
   char quick[QUICK][68]{};
   char draft[MAX_TEXT + 1]{};
 };
@@ -99,6 +101,8 @@ class MeshtasticChat : public Component, public tessera::Plugin {
   void delete_chat(const char *key);
   // Ask Home Assistant for the last messages of one chat, or ("") for the newest message of each.
   void ask_history(const char *key);
+  // Give a node (or a channel) a nickname, shown beside its own name; "" takes it away (script.mesh_nickname).
+  void set_nickname(const char *key, const char *nick);
   bool popup_wanted() const { return popup_on_ == nullptr || popup_on_->state; }
 
  private:

@@ -47,7 +47,10 @@
     "edit": "Edit",
     "done": "Done",
     "delete": "Delete",
-    "confirm_delete": "Sure?"
+    "confirm_delete": "Sure?",
+    "nickname": "Nickname",
+    "nickname_for": "Nickname for {name}",
+    "nickname_hint": "Up to 12 letters. Leave it empty to take the nickname away."
   },
   "app": {
     "name": "Meshtastic chat",

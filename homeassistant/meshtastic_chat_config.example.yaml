@@ -7,8 +7,10 @@ gateway: 111111111
 # Seconds between two things reaching the screen, so quick messages are not merged.
 pace: 2
 
-# Optional. Channels and nodes are found by themselves from the integration; list them here to give them a name of
-# your own, or to keep them at the top of the screen's Nodes list. A channel is its number on your gateway.
+# Optional. Channels and nodes are found by themselves from the integration. List a channel here to give it a name of
+# your own or keep it at the top; list a node to keep it at the top of the screen's Nodes list. A node always shows by
+# its own name; the name here is only for a node the integration does not know by name. To call a node something of
+# your own, give it a nickname on the screen (Nodes, Edit, Nickname): it shows beside its name.
 channels:
   - { channel: 0, name: Primary }
 nodes:

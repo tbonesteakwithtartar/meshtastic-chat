@@ -1,15 +1,16 @@
-# Meshtastic chat for Tessera (version 0.7.2)
+# Meshtastic chat for Tessera (version 0.8.0)
 
 Chat on your Meshtastic mesh from a Tessera screen, the way you chat on a phone.
 
 ![The card, the popup and the keyboard](preview.png)
 
-- **The tile** is your list of chats when it is large (room for three or more): tap a chat to open it. A smaller tile
-  shows the newest chat with a badge of what is unread.
+- **The tile** made as large as the page is the inbox itself: Chats and Nodes, Edit. Tap a chat and it opens with
+  its keyboard; Back goes back to the page. A smaller tile shows the newest chat with a badge of what is unread.
 - **Chats**: your conversations, newest first, with a blue dot while unread. **Edit** lets you delete a chat (Delete,
   then Sure?), from every screen and from Home Assistant's history.
-- **Nodes**: every channel of your gateway and every node the gateway hears, with when it was last heard, its signal
-  (SNR), hops and battery. Tap one to start a chat.
+- **Nodes**: every channel of your gateway and every node the gateway hears, by its own name, with when it was last
+  heard, its signal (SNR), hops and battery. Tap one to start a chat. **Edit**, **Nickname** gives a node a name of
+  your own, shown beside its own name.
 - **A chat**: bubbles as in iMessage, yours on the right in blue. Reactions from the Meshtastic app show as a badge on
   the message, and your newest message says **Delivered**, **Sent** or **Not delivered**. Three quick replies and Type.
 - **The keyboard** lies along the bottom of the glass, with Shift (and a capital by itself at the start of a
@@ -98,7 +99,8 @@ Channels and nodes are found by themselves; list them only to name them or keep 
 2. Add it to your screen and Install (a build of several minutes). On a screen with a speaker the part "Chime on the
    speaker" is on by itself.
 3. ESPHome integration, your screen, Configure: **Allow the device to perform Home Assistant actions**.
-4. Place the **Mesh inbox** tile (2x2 to 4x4); in its options choose `sensor.mesh_inbox` and
+4. Place the **Mesh inbox** tile, as large as the page for the inbox itself (2x2 to 4x4 for a smaller one); in its
+   options choose `sensor.mesh_inbox` and
    `sensor.mesh_directory`, and your quick replies.
 
 The settings **Mesh chat popup** and **Mesh chat sound** are on the screen's settings page, in the editor (the
@@ -110,6 +112,14 @@ plugin's details on the screen's Plugins tab) and in Home Assistant, and change 
   message you send stays "Sent".
 - **Last heard, SNR and hops** come for every node from the packets the gateway hears (sensor.mesh_seen), from when
   the package is in; **battery** from a node's telemetry, which most nodes send every half hour or so.
+
+## Update to 0.8
+
+1. Download the new package over the old one (step 4), then `ha core check` and `ha core restart`.
+2. In Tessera, update the plugin (or Build again) to 0.8.0.
+3. In the editor, make the Mesh inbox tile as large as the page.
+4. A node listed under `nodes:` in your config file now shows by its own name; take out a name there that is wrong,
+   and give the node a nickname on the screen instead.
 
 ## Update from 0.6
 

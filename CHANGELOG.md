@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0 - 2026-12-05
+- **The page is the inbox**: the Mesh inbox tile, made as large as the page (or 4x4), is the inbox itself, with the
+  Chats and Nodes tabs and Edit. A chat opens on the card with its keyboard; Back goes straight back to the page.
+- **Every look reads**, also a see-through (glass) one: surfaces are the screen's ink laid thinly over the card,
+  never solid blocks in the card's pale colour, so the tabs, keys, rows and bubbles show and their words read.
+- **The popup** is a dark solid panel with white words on every look, the quick replies outlined and Open in blue.
+- **Pointed speech bubbles**: the last bubble of a run has a real tail, a point at its bottom outer corner.
+- **Coloured avatars**, one of four colours per chat, with white initials.
+- **Real names**: a node shows by its own name as the mesh knows it. A name in the config file's `nodes:` is only
+  for a node the integration does not know by name.
+- **Nicknames**: Nodes, Edit, Nickname on a node; the nickname shows beside its name ("estafette pc (Boat)"), on
+  every screen, and Home Assistant keeps it (script.mesh_nickname, sensor.mesh_nicknames). Empty takes it away.
+- New in the package, so download it again: script.mesh_nickname and sensor.mesh_nicknames.
+
 ## 0.7.2 - 2026-12-05
 - **Last seen for every node**: Home Assistant now follows every packet the gateway hears (sensor.mesh_seen), so the
   Nodes list shows when each node was last heard, its SNR and hops, and its battery from its telemetry, for all nodes,
