@@ -1,0 +1,199 @@
+# Home Assistant package for the Meshtastic chat tile (version 0.3).
+# Needs the official Meshtastic integration (github.com/meshtastic/home-assistant).
+#
+# EDIT ONLY the block under "mesh:" below:
+#   gateway   your gateway's node number (decimal)
+#   pace      seconds between two messages reaching the screen (keeps quick bursts from being missed)
+#   channels  the channels you want in the list: the channel number on your gateway and a name
+#   nodes     nodes you want in the list: the node number (decimal) and a name. A node that messages
+#             you is added by itself under its number (!4338d2fc); name it here to see a name instead.
+#
+# After the first start, two sensors exist: sensor.mesh_inbox and sensor.mesh_directory.
+# Choose those two in the tile's options in Tessera.
+
+script:
+  mesh_send:
+    alias: Mesh send
+    mode: queued
+    variables:
+      mesh: &mesh
+        gateway: 111111111
+        pace: 2
+        channels:
+          - { channel: 0, name: Primary }
+        nodes:
+          - { id: 222222222, name: Anna }
+          - { id: 333333333, name: Jan }
+    fields:
+      conversation:
+        required: true
+        selector:
+          text:
+      text:
+        required: true
+        selector:
+          text:
+    sequence:
+      # A conversation is "c" and a channel number, or "n" and a node number.
+      - variables:
+          kind: "{{ (conversation | string)[0:1] }}"
+          target: "{{ (conversation | string)[1:] | int(-1) }}"
+      - condition: template
+        value_template: >-
+          {{ (text | string | trim) != '' and target >= 0 and
+             (kind == 'n' or (kind == 'c' and target in (mesh.channels | map(attribute='channel') | list))) }}
+      - choose:
+          - conditions: "{{ kind == 'n' }}"
+            sequence:
+              - action: meshtastic.send_text
+                data:
+                  from: "{{ mesh.gateway }}"
+                  to: "{{ target }}"
+                  text: "{{ text }}"
+                  ack: false
+        default:
+          - action: meshtastic.send_text
+            data:
+              from: "{{ mesh.gateway }}"
+              channel: "{{ target }}"
+              text: "{{ text }}"
+              ack: false
+      # What you sent shows in the chat too. An empty sender means "me".
+      - event: mesh_chat
+        event_data:
+          key: "{{ conversation }}"
+          sender: ""
+          node: 0
+          text: "{{ text }}"
+
+automation:
+  - id: mesh_chat_receive
+    alias: Mesh chat receive
+    mode: queued
+    max: 20
+    triggers:
+      - trigger: event
+        event_type: meshtastic_api_text_message
+    variables:
+      mesh: *mesh
+      d: "{{ trigger.event.data.data }}"
+      key: >-
+        {{ '' if d.gateway | int(0) != mesh.gateway
+           else ('c' ~ (d.to.channel | int(0)) if d.to.node is none
+           else ('n' ~ (d['from'] | int(0)) if d.to.node | int(0) == mesh.gateway else '')) }}
+    actions:
+      - condition: template
+        value_template: "{{ key != '' }}"
+      - variables:
+          from_id: "{{ d['from'] | int(0) }}"
+          who: >-
+            {{ ((mesh.nodes | selectattr('id', 'eq', from_id) | map(attribute='name') | first)
+                | default('!%08x' % from_id, true)) | string }}
+      - event: mesh_chat
+        event_data:
+          key: "{{ key }}"
+          sender: "{{ who }}"
+          node: "{{ from_id }}"
+          text: "{{ d.message }}"
+
+  # Lets messages reach the screen at least "pace" seconds apart, so none is overwritten.
+  - id: mesh_chat_pace
+    alias: Mesh chat pace
+    mode: queued
+    max: 30
+    triggers:
+      - trigger: event
+        event_type: mesh_chat
+    variables:
+      mesh: *mesh
+    actions:
+      - event: mesh_chat_show
+        event_data:
+          key: "{{ trigger.event.data.key }}"
+          sender: "{{ trigger.event.data.sender }}"
+          node: "{{ trigger.event.data.node }}"
+          text: "{{ trigger.event.data.text }}"
+      - delay:
+          seconds: "{{ mesh.pace | float(2) }}"
+
+template:
+  # The newest message. The screen keeps the history itself.
+  - triggers:
+      - trigger: event
+        event_type: mesh_chat_show
+    actions:
+      - variables:
+          parts: >
+            {% set ns = namespace(out=[], line='') %}
+            {% for word in (trigger.event.data.text | string).split() %}
+              {% set joined = (ns.line ~ ' ' ~ word) if ns.line else word %}
+              {% if joined.encode('utf-8') | length <= 47 %}
+                {% set ns.line = joined %}
+              {% else %}
+                {% if ns.line %}{% set ns.out = ns.out + [ns.line] %}{% endif %}
+                {% set ns.line = '' %}
+                {% for ch in word %}
+                  {% if (ns.line ~ ch).encode('utf-8') | length > 47 %}
+                    {% set ns.out = ns.out + [ns.line] %}
+                    {% set ns.line = '' %}
+                  {% endif %}
+                  {% set ns.line = ns.line ~ ch %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.out + ([ns.line] if ns.line else []) }}
+    sensor:
+      - name: Mesh inbox
+        unique_id: mesh_chat_inbox
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: "{{ trigger.event.data.key }}"
+          sender: "{{ trigger.event.data.sender }}"
+          p1: "{{ parts[0] if parts | length > 0 else '' }}"
+          p2: "{{ parts[1] if parts | length > 1 else '' }}"
+          p3: "{{ parts[2] if parts | length > 2 else '' }}"
+          p4: "{{ parts[3] if parts | length > 3 else '' }}"
+          p5: "{{ parts[4] if parts | length > 4 else '' }}"
+
+  # The channels and nodes you can start a chat with: the ones you listed above, then the nodes that
+  # have messaged you (newest first). Each entry is "key|name": c0|Primary, n222222222|Anna.
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: mesh_chat_show
+    actions:
+      - variables:
+          mesh: *mesh
+    sensor:
+      - name: Mesh directory
+        unique_id: mesh_chat_directory
+        state: "{{ now().isoformat() }}"
+        attributes:
+          entries: >-
+            {%- set d = trigger.event.data if (trigger.event.event_type | default('')) == 'mesh_chat_show' else {} -%}
+            {%- set node = d.node | default(0) | int(0) -%}
+            {%- set sender = (d.sender | default('') | string)[:24] -%}
+            {%- set prev = (this.attributes.entries | default([], true)) if (this is defined and this is not none) else [] -%}
+            {%- set ns = namespace(out=[], keys=[], heard=[]) -%}
+            {%- for c in mesh.channels -%}
+              {%- set ns.out = ns.out + ['c%d|%s' % (c.channel, (c.name | string)[:24])] -%}
+              {%- set ns.keys = ns.keys + ['c%d' % c.channel] -%}
+            {%- endfor -%}
+            {%- for n in mesh.nodes -%}
+              {%- set ns.out = ns.out + ['n%d|%s' % (n.id, (n.name | string)[:24])] -%}
+              {%- set ns.keys = ns.keys + ['n%d' % n.id] -%}
+            {%- endfor -%}
+            {%- set room = 24 - (ns.out | length) -%}
+            {%- if node > 0 and ('n%d' % node) not in ns.keys -%}
+              {%- set ns.heard = ['n%d|%s' % (node, sender if sender else '!%08x' % node)] -%}
+              {%- set ns.keys = ns.keys + ['n%d' % node] -%}
+            {%- endif -%}
+            {%- for e in prev -%}
+              {%- set k = (e | string).split('|')[0] -%}
+              {%- if k[:1] == 'n' and k not in ns.keys and (ns.heard | length) < room -%}
+                {%- set ns.heard = ns.heard + [e] -%}
+                {%- set ns.keys = ns.keys + [k] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.out + ns.heard }}

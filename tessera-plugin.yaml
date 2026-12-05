@@ -1,0 +1,27 @@
+id: meshtastic_chat
+version: 0.6.0
+api: "0.31"
+icon: bell
+maintainer: tbonesteakwithtartar
+license: MIT
+stage: beta
+topics: [tech]
+boards: any
+requires:
+  psram: true
+flash_kb: 32
+permissions:
+  home_assistant_actions: [script.mesh_send]
+cards:
+  - { id: chat, name: card_name, wide: true }
+tiles:
+  - id: inbox
+    name: tile_name
+    sizes: { min: 2x2, max: 4x4 }
+    memory: 1100
+    options:
+      - { id: messages, kind: entity, domains: [sensor], attributes: [key, sender, p1, p2, p3, p4, p5], label: messages_entity }
+      - { id: nodes, kind: entity, domains: [sensor], attributes: [entries], label: nodes_entity }
+      - { id: q1, kind: text, label: quick1, default: "OK" }
+      - { id: q2, kind: text, label: quick2, default: "On my way" }
+      - { id: q3, kind: text, label: quick3, default: "Call me" }

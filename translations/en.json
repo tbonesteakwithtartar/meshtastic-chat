@@ -1,0 +1,44 @@
+{
+  "_meta": {
+    "name": "English"
+  },
+  "screen": {
+    "title": "Meshtastic",
+    "open": "Tap to chat",
+    "none": "Choose the inbox sensor in the editor",
+    "none_nodes": "Choose the nodes sensor in the editor",
+    "empty": "No messages yet",
+    "no_chats": "No chats yet. Tap Nodes to start one.",
+    "no_nodes": "No channels or nodes listed yet",
+    "too_large": "Message data too large",
+    "me": "Me",
+    "channel": "Channel {n}",
+    "unread": "{n} new",
+    "nodes": "Nodes",
+    "chats": "Chats",
+    "type": "Type",
+    "send": "Send",
+    "del": "Del",
+    "space": "Space",
+    "numbers": "123",
+    "letters": "ABC",
+    "sent": "Sent to Home Assistant",
+    "failed": "Not sent",
+    "up": "Up",
+    "down": "Down",
+    "message": "Message",
+    "today": "Today {time}",
+    "sent_short": "Sent"
+  },
+  "app": {
+    "name": "Meshtastic chat",
+    "summary": "Chat on your Meshtastic mesh in the style of a phone's messages app: bubbles, a list of nodes, quick replies and a keyboard.",
+    "tile_name": "Mesh inbox",
+    "card_name": "Mesh chat",
+    "messages_entity": "Inbox sensor (sensor.mesh_inbox)",
+    "nodes_entity": "Nodes sensor (sensor.mesh_directory)",
+    "quick1": "Quick reply 1",
+    "quick2": "Quick reply 2",
+    "quick3": "Quick reply 3"
+  }
+}

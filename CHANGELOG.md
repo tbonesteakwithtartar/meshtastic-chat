@@ -1,0 +1,69 @@
+# Changelog
+
+## 0.6.0 - 2026-12-05
+- The look of a phone's messages app (iMessage):
+  - Your messages in blue bubbles with white text, the others in grey, on the plain card. Bubbles are round
+    (a pill for one line); messages of one sender in a row stand close together and only the last has a tail.
+  - In a channel the sender's name stands small and grey over their first bubble.
+  - After a pause of 15 minutes or more the time stands centred over the message ("Today 08:20"), instead of a
+    time in every bubble. "Sent" stands under your newest message.
+  - The chat list as on a phone: grey avatars with white initials, a blue dot while unread, the time with a ›,
+    and hairlines between the rows.
+  - The tabs are a segmented control: a grey groove, the tab you are on raised in white and bold.
+  - The keyboard: white keys with a shadow on a grey tray, 123 and delete (⌫) in darker keys, and a round blue
+    send key with an arrow (↑) at the end of a rounded text field.
+  - Quick replies are outlined chips in blue; Type is a blue chip.
+  - The tile shows a grey avatar and a blue unread badge. It no longer turns mint.
+- The ✓✓ ticks and the warm chat background of 0.5 are gone.
+
+## 0.5.0 - 2026-12-05
+- A new look. Keys and tabs are brushed silver with a soft sheen, and the tab you are on glows in the accent
+  colour, in bold.
+- Every chat and node has a round avatar with its initials, in one of the four colours of the Tessera mark. The
+  same name always gets the same colour.
+- Unread chats have a green badge and a green time, as in WhatsApp.
+- In a chat: a warm background, bubbles with a small tail, each person's name in their own colour, and ticks
+  (✓✓) after the time of what you sent.
+- The keyboard sits on a silver tray, with the text in a rounded field and a glowing Send key.
+- Page dots (●○○) between Up and Down instead of page numbers.
+- The tile shows the newest chat's avatar, a green unread badge and the time of the last message, and turns
+  mint while something is unread.
+- All colours are the screen's own (theme roles, mixed), so it all follows light and dark.
+
+## 0.4.0 - 2026-12-05
+- Tabs at the top of the card: Chats, Nodes and the open chat. The one you are on is bold and darker.
+- Silver keys, tabs and framed rows, mixed from the screen's own colours so they work in light and dark.
+- The chat shows speech bubbles: yours on the right in green, the others on the left in silver, with the
+  sender's name in a channel and the time at the end of the last line.
+- The keyboard sits along the bottom of the glass, with the line you type and Send right above it and the chat
+  above that. It stays open after Send, for the next line.
+- The keyboard is always the familiar q-to-p layout.
+- Lists show Up and Down only when there is another page, with the page number between them ("1 / 3").
+  Chats show the time of their last message and an unread badge.
+- On small screens (the compact look) a list row is one line, so several fit, and bubbles leave out the time.
+- Keeps 8 messages per chat (was 6).
+- Home Assistant package unchanged since 0.3.
+
+## 0.3.0 - 2026-12-05
+- Up to 12 chats at once (was 5). They appear by themselves when a message arrives; the quietest one makes way
+  for a new one. A chat shows how many messages are unread.
+- A **Nodes** list: the channels and nodes you listed in Home Assistant, plus every node that has messaged you.
+  Tap one to start a chat with it, no setup per chat any more.
+- Lists have pages (< and >), so any number of rows fits any screen.
+- Keys light under a finger (`ui::takes_taps`).
+- The keyboard fits the glass: ten keys to a row where 7 mm each fits, fewer and more rows on a small screen.
+  Delete moved to the bottom row.
+- One inbox sensor and one nodes sensor replace the five `sensor.mesh_c1..c5`. **New Home Assistant file and
+  new tile options: replace the old file and choose the two sensors again.**
+- Messages reach the screen at least `pace` seconds apart, so two quick messages are not merged into one.
+- Lists and texts the plugin keeps are in PSRAM (`tessera::List`), as the API asks.
+
+## 0.2.0 - 2026-12-05
+- One tile that opens a chat screen with a conversation list, history, quick replies and a keyboard.
+- New Home Assistant file: replace the old one.
+
+## 0.1.1 - 2026-12-05
+- Builds on current Tessera: declares plugin API 0.4.
+
+## 0.1.0 - 2026-12-05
+- First version: one tile per conversation with a one-tap quick reply.
