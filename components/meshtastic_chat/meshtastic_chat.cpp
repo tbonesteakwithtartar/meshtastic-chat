@@ -501,8 +501,10 @@ class ChatCard : public tessera::Card {
     render();
   }
 
-  // Letters, delete and the page keys may follow each other at once; anything that sends may not.
-  bool tap_repeats() override {
+  // Letters, delete and the page keys may follow each other at once; anything that sends may not. Plugin API 0.31
+  // asks this (Card::tap_repeats); on an older core it is never called, and a second tap within 600 ms is a bounce.
+  // No `override`, so the plugin also builds on a core without it.
+  bool tap_repeats() {
     const Button *b = hit(tessera::tap_point());
     return b != nullptr && (b->action == KEY || b->action == BACKSPACE || b->action == UP || b->action == DOWN);
   }
@@ -712,8 +714,10 @@ class ChatCard : public tessera::Card {
     lv_obj_t *o = tui::block(parent_, role);
     lv_obj_set_pos(o, x, y);
     lv_obj_set_size(o, w, h);
-    if (key)
-      tui::takes_taps(o);  // the key lights under a finger, the card around it does not
+    // The key lights under a finger, the card around it does not: on a card from plugin API 0.31. An older core takes
+    // takes_taps for a screensaver only, so it is not asked there.
+    if (key && tessera::PLUGIN_API_MINOR >= 31)
+      tui::takes_taps(o);
     add_part(o, views, role, paint, true);
     return o;
   }

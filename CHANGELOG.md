@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 - 2026-12-05
+- Builds on the current Tessera release (plugin API 0.29), not only on its dev version (0.31). On 0.29 a key does
+  not light by itself under a finger, and two quick taps on the same key count as one; from 0.31 both work as
+  before, with no change to the plugin.
+
 ## 0.6.0 - 2026-12-05
 - The look of a phone's messages app (iMessage):
   - Your messages in blue bubbles with white text, the others in grey, on the plain card. Bubbles are round

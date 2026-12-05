@@ -1,4 +1,4 @@
-# Meshtastic chat for Tessera (version 0.6.0)
+# Meshtastic chat for Tessera (version 0.6.1)
 
 A tile that shows your newest Meshtastic message. Tap it and a chat screen opens with tabs at the top:
 
@@ -80,9 +80,9 @@ message, so nothing grows in your database.
    `/config/tessera-plugins/meshtastic_chat/tessera-plugin.yaml` exists, beside your ESPHome folder.)
 3. Add it to your screen and press Install. This builds the screen's firmware once, which takes several minutes;
    wait for it to finish. After a push to this repository, Build again in the plugin's details takes the new code.
-4. The plugin needs **plugin API 0.31**. If the build says the plugin API is too new, your Tessera is a release
-   that only has an older one: use the dev version (add the Tessera repository URL you used with `#dev` at the
-   end) and build again.
+4. The plugin needs **plugin API 0.29** or newer (the current Tessera release). On 0.29 a key does not light by
+   itself under a finger, and two quick taps on the same key count as one: type a double letter a little slower.
+   From 0.31 (Tessera's dev version, and its next release) both work.
 5. Let the screen run Home Assistant actions: Settings, Devices & services, ESPHome, your screen, Configure,
    switch on "Allow the device to perform Home Assistant actions". Without this a tap on Send does nothing.
 
