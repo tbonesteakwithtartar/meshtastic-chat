@@ -1,128 +1,156 @@
-# Meshtastic chat for Tessera (version 0.6.1)
+# Meshtastic chat for Tessera (version 0.7.0)
 
-A tile that shows your newest Meshtastic message. Tap it and a chat screen opens with tabs at the top:
+Chat on your Meshtastic mesh from a Tessera screen, the way you chat on a phone.
 
-- **Chats**: your conversations, newest first, with the last message, its time and an unread badge.
-- **Nodes**: the channels and nodes you can start a chat with.
-- **The open chat** (its name): bubbles as in iMessage, yours on the right in blue and the others on the left in
-  grey, three quick replies and Type. Type brings up the keyboard along the bottom, with what you type just above
-  it and a round blue send key.
+![The card, the popup and the keyboard](preview.png)
 
-The tab you are on is raised in white, in bold. Back goes one step back: keyboard, chat, list, then the card
-closes. The tile on the page shows a blue badge with what is unread.
+- **The tile** shows your newest chat: who, the last message, its time and a badge with what is unread.
+- **Chats**: your conversations, newest first, with a blue dot while unread.
+- **Nodes**: every channel of your gateway and every node the Meshtastic integration knows, with battery, signal
+  (SNR), hops and when it was last heard. Tap one to start a chat.
+- **A chat**: bubbles as in iMessage, yours on the right in blue. Reactions from the Meshtastic app show as a badge on
+  the message, and your newest message says **Delivered**, **Sent** or **Not delivered**. Three quick replies and Type.
+- **The keyboard** lies along the bottom of the glass, with Shift (and a capital by itself at the start of a
+  sentence), numbers and a second page of symbols, and a round send key.
+- **A popup** for a direct message: who sent it, what, and the quick replies to answer from, or Open to go to the chat.
+- **A chime** for a message that comes in, on a screen with a speaker.
+- **History after a restart**: Home Assistant keeps the last 48 messages and gives them back to the screen.
 
-**Status: written and checked against stand-in headers (it compiles and its logic is tested), but not yet built
-with the real Tessera firmware or run on a screen.** The first real build is the first real test.
+**Status:** checked with Tessera's own plugin check (`tools/check.py`) and against stand-ins of its API; the screen
+side runs on plugin API 0.29 (the current Tessera release) and newer.
 
 ```
-tessera-plugin.yaml  plugin.yaml          the plugin: Tessera reads it from this repository
+tessera-plugin.yaml  plugin.yaml  parts/sound.yaml     the plugin: Tessera reads it from this repository
 translations/en.json
-components/meshtastic_chat/               __init__.py, meshtastic_chat.cpp, meshtastic_chat.h
-homeassistant/meshtastic_chat.yaml        -> copy to /config/packages/ in Home Assistant
+components/meshtastic_chat/                           __init__.py, meshtastic_chat.cpp/.h, sounds/chime.wav
+homeassistant/meshtastic_chat.yaml                    -> /homeassistant/packages/ (do not edit)
+homeassistant/meshtastic_chat_config.example.yaml     -> /homeassistant/meshtastic_chat_config.yaml (yours)
 ```
-
-Add the plugin in Tessera's editor: Plugins page, add a plugin by its link, and paste
-`https://github.com/tbonesteakwithtartar/meshtastic-chat`.
-
-![The card and the tile](preview.png)
 
 ## How it works
 
 ```
 mesh --radio--> gateway node --> Meshtastic integration --event--> package (yaml)
                                                                       |
-                     sensor.mesh_inbox (newest message) + sensor.mesh_directory (channels and nodes)
-                                                                      |
-                                            Tessera tile + chat card on the screen
-screen --tap Send--> script.mesh_send --> meshtastic.send_text --> gateway --radio--> mesh
+     sensor.mesh_inbox (newest message, reaction or delivery)   sensor.mesh_directory (channels, nodes, status)
+     sensor.mesh_log (last 48, for script.mesh_history)               |
+                                            Tessera tile, chat card and popup on the screen
+screen --tap Send--> script.mesh_send --> meshtastic.send_text (with ack) --> gateway --radio--> mesh
 ```
 
-The screen keeps the history itself (6 messages per chat, up to 12 chats). Home Assistant only holds the newest
-message, so nothing grows in your database.
+## Set up
 
-## Set up, step by step
+You need the Meshtastic integration (github.com/meshtastic/home-assistant) with your gateway node, and Tessera.
 
-### 1. Meshtastic in Home Assistant
-1. Install the integration from https://github.com/meshtastic/home-assistant (HACS, custom repository), restart,
-   and add your gateway node (Settings, Devices & services, Add integration, Meshtastic).
-2. Find your **gateway's node number** (decimal). Easiest: Developer tools, Events, listen to
-   `meshtastic_api_text_message`, send a message from a phone on the mesh, and read `gateway` in the event.
-   (A node id like `!4338d2fc` is hexadecimal; the decimal number is `int("4338d2fc", 16)`.)
-   The `from` of a message is the sender's node number in the same form.
+### 1. Find your gateway's node number
 
-### 2. The Home Assistant package
-1. If you do not use packages yet, add to `configuration.yaml`:
+Developer tools, Events (`/developer-tools/event`), listen to `meshtastic_api_text_message`, and send a direct
+message to the gateway from a phone. `gateway` in the event is your gateway's node number (decimal). `to.channel` of
+a channel message is that channel's number on your gateway.
 
-       homeassistant:
-         packages: !include_dir_named packages
+### 2. Switch on packages
 
-2. Copy `homeassistant/meshtastic_chat.yaml` to `/config/packages/`.
-3. Edit the `mesh:` block near the top of that file (it exists once; the rest of the file reuses it):
-   - `gateway`: your gateway's node number.
-   - `channels`: the channels you want in the list (the channel number on your gateway, and a name).
-   - `nodes`: nodes you want to find in the list at once (node number and a name). A node that messages you is
-     added by itself under its number (`!4338d2fc`); put it here to see a name instead.
-   - `pace`: seconds between two messages reaching the screen (2 is fine).
-4. Settings, System, Developer tools, YAML, Check configuration. Then restart Home Assistant.
-5. If you ran version 0.2: delete the old file's sensors `sensor.mesh_c1` to `sensor.mesh_c5` in Settings,
-   Entities (they stay behind as unavailable).
-6. Test **without any radio traffic**: Developer tools, Events, fire event `mesh_chat` with
+In `configuration.yaml`, if it is not there yet:
 
-       {"key": "c0", "sender": "Anna", "node": 222222222, "text": "Test message"}
+    homeassistant:
+      packages: !include_dir_named packages
 
-   `sensor.mesh_inbox` now has a message and `sensor.mesh_directory` lists your channels and nodes.
+From the Terminal & SSH app:
 
-### 3. The plugin on the screen
-1. In the Tessera editor, open the Plugins page and add a plugin by its link:
-   `https://github.com/tbonesteakwithtartar/meshtastic-chat`. Without a release it shows as a test plugin that
-   follows this repository's main branch.
-2. (Or, without GitHub: copy this repository's files to `/config/tessera-plugins/meshtastic_chat/`, so that
-   `/config/tessera-plugins/meshtastic_chat/tessera-plugin.yaml` exists, beside your ESPHome folder.)
-3. Add it to your screen and press Install. This builds the screen's firmware once, which takes several minutes;
-   wait for it to finish. After a push to this repository, Build again in the plugin's details takes the new code.
-4. The plugin needs **plugin API 0.29** or newer (the current Tessera release). On 0.29 a key does not light by
-   itself under a finger, and two quick taps on the same key count as one: type a double letter a little slower.
-   From 0.31 (Tessera's dev version, and its next release) both work.
-5. Let the screen run Home Assistant actions: Settings, Devices & services, ESPHome, your screen, Configure,
-   switch on "Allow the device to perform Home Assistant actions". Without this a tap on Send does nothing.
+    cp /homeassistant/configuration.yaml /homeassistant/configuration.yaml.bak
+    mkdir -p /homeassistant/packages
+    printf '\nhomeassistant:\n  packages: !include_dir_named packages\n' >> /homeassistant/configuration.yaml
 
-### 4. The tile
-1. In the editor place the **Mesh inbox** tile (2x2 up to 4x4 cells).
-2. In its options choose `sensor.mesh_inbox` as Inbox sensor and `sensor.mesh_directory` as Nodes sensor, and
-   write your three quick replies. Save and install.
-3. The tile shows the test message. Tap it: the list shows the chat with Anna. Tap **Nodes** and pick a node or a
-   channel to start a chat; type with the keyboard or use a quick reply.
+### 3. Your settings file
 
-### 5. Try it for real
-Send a message to the gateway's channel or as a direct message from a phone: it should show on the tile within
-a few seconds. Reply from the screen: Home Assistant's logbook shows `Mesh send` ran, and a moment later your
-message shows in the chat as "Me".
+`/homeassistant/meshtastic_chat_config.yaml`, beside `configuration.yaml` (**not** in `packages/`):
+
+```yaml
+gateway: 3567719340          # your gateway's node number
+pace: 2                      # seconds between two things reaching the screen
+channels:                    # optional: a name of your own, and on top of the Nodes list
+  - { channel: 0, name: Primary }
+nodes:                       # optional: a name of your own, and on top of the Nodes list
+  - { id: 3567720092, name: My phone }
+```
+
+Channels and nodes are found by themselves; list them only to name them or keep them on top.
+
+### 4. The package
+
+    wget -O /homeassistant/packages/meshtastic_chat.yaml https://raw.githubusercontent.com/tbonesteakwithtartar/meshtastic-chat/main/homeassistant/meshtastic_chat.yaml
+    ha core check
+    ha core restart
+
+### 5. Test Home Assistant before the screen
+
+- Developer tools, Events, fire `mesh_chat` with `{kind: msg, key: c0, sender: Anna, node: 1, text: Test}`:
+  `sensor.mesh_inbox` shows it, `sensor.mesh_log` counts it.
+- Developer tools, Actions: `script.mesh_send` with `conversation: n<a node number>` and `text: Hello` arrives on
+  that node; `conversation: c0` on channel 0.
+- `script.mesh_history` (no fields) answers the newest message of each chat.
+
+### 6. The plugin on the screen
+
+1. Tessera, Plugins: add a plugin by its link, `https://github.com/tbonesteakwithtartar/meshtastic-chat`.
+2. Add it to your screen and Install (a build of several minutes). On a screen with a speaker the part "Chime on the
+   speaker" is on by itself.
+3. ESPHome integration, your screen, Configure: **Allow the device to perform Home Assistant actions**.
+4. Place the **Mesh inbox** tile (2x2 to 4x4); in its options choose `sensor.mesh_inbox` and
+   `sensor.mesh_directory`, and your quick replies.
+
+The settings **Mesh chat popup** and **Mesh chat sound** are on the screen's settings page, in the editor (the
+plugin's details on the screen's Plugins tab) and in Home Assistant, and change at once.
+
+### For "Delivered" and the node status
+
+- **Delivered** needs the integration's **Mesh Chat** on for your gateway (the integration's options). Without it a
+  message you send stays "Sent".
+- **Battery, SNR, hops, last heard** come for the nodes you chose in the integration's options (the nodes it makes a
+  device for). Other nodes show their id.
+
+## Update from 0.6
+
+0.7 keeps your gateway and names in their own file, so make that first:
+
+1. Write `/homeassistant/meshtastic_chat_config.yaml` (step 3) with the gateway, channels and nodes you had in the
+   `mesh:` block of the old package.
+2. Download the new package over the old one (step 4), `ha core check`, `ha core restart`.
+3. In Tessera, update the plugin (or Build again) to 0.7.0. The tile's options stay as they are.
 
 ## If something does not work
 
 | What you see | Look at |
 |---|---|
-| The build fails with "plugin API too new" | Step 3.4: use the dev version of Tessera. |
-| The build fails with a compiler error | Send me the last lines of the build log. This is the first build on real headers. |
-| The tile says "Choose the inbox sensor" | Step 4.2: pick both sensors in the tile's options. |
-| The sensors do not exist | Check configuration, restart, and fire the test event (step 2.6). |
-| Messages arrive in Home Assistant but not on the tile | Developer tools, States: does `sensor.mesh_inbox` change? If yes, the tile's options point at the wrong sensor. |
-| A message never shows on the tile | Developer tools, Events, listen to `meshtastic_api_text_message`: is `gateway` the number in your package, and `to` either `node: null` (channel) or `node` = the gateway (direct)? |
-| Send does nothing | Step 3.5, and Settings, Automations & scenes, Scripts, Mesh send, Traces. |
-| "Sent to Home Assistant" but the mesh got nothing | That only means Home Assistant took the request. Check the script's trace and the Meshtastic integration's log. |
+| `ha core check` names `meshtastic_chat_config.yaml` | The file is missing, or not beside `configuration.yaml`. |
+| The tile says "Choose the inbox sensor" | The tile's options: `sensor.mesh_inbox` and `sensor.mesh_directory`. |
+| Messages reach Home Assistant, not the tile | Developer tools, States: does `sensor.mesh_inbox` change? Is `gateway` right? |
+| Send does nothing | "Allow the device to perform Home Assistant actions"; Scripts, Mesh send, Traces. |
+| Always "Sent", never "Delivered" | Mesh Chat on in the integration's options; a channel message is never "Delivered" (no one recipient answers). |
+| No history after a restart | Developer tools, Actions: `script.mesh_history` answers? The screen's log shows the question. |
+| The build fails | Send the last lines of the build log. |
 
 ## Limits
-- Lists do not scroll: Tessera gives a plugin's card taps only (a finger that moves is ignored), so a long list
-  has pages, with Up and Down at the bottom and the page number between them.
-- A chat shows as many of its last 8 messages as fit above the keys; older ones are not shown.
-- On a small screen (the 2.8-inch one) the keyboard keys are about 6 mm wide, under Tessera's 7 mm, and with the
-  keyboard open there is no room left for the chat itself.
-- The Nodes list holds the channels and nodes you wrote in the package plus nodes that have messaged you, 24 at
-  most. It is **not** every node your gateway has ever heard: I found no list of those in the integration's
-  documentation that I could rely on. After a Home Assistant restart the "heard" part may start empty on some
-  versions and fills again as nodes speak; your own list is always there.
-- Heard nodes show as `!4338d2fc` until you name them under `nodes:`.
-- History is what the screen saw since it started, eight messages per chat, twelve chats. A restart clears it.
-- Messages that arrive while the tile's page was never shown may be missing from the history.
-- The keyboard is lower case, with numbers and punctuation. 200 characters at most. Emoji may not show.
-- "Sent to Home Assistant" does not mean the mesh received it.
+
+- Lists do not scroll: Tessera gives a plugin's card taps only, so long lists have pages (Up, Down and dots).
+- A chat shows as many of its last 8 messages as fit; Home Assistant keeps the last 48 of all chats.
+- The Nodes list holds 24: your channels and nodes, then who messaged you, then the nodes the integration follows,
+  then the rest by name.
+- A reaction to one of *your* messages lands on your newest message of that chat: the integration does not say the
+  id of a message sent with a delivery report.
+- Reactions and emoji show where the screen's font has them; otherwise a reaction shows as "+1".
+- The popup and the chime come when the tile hears of the message, which is while the tile's page is on the glass,
+  or when you come back to it: put the tile on the page you look at most.
+- `sensor.mesh_log` holds up to 48 messages in one attribute (about 12 KB), which the recorder writes at every
+  message. To keep it out of the database, add to `configuration.yaml`:
+
+      recorder:
+        exclude:
+          entities:
+            - sensor.mesh_log
+
+  (merge it with a `recorder:` you have already).
+- The keyboard writes ASCII; 200 characters at most. On the 2.8-inch screen there is no room for the chat while the
+  keyboard is open, and the keys are a little under 7 mm.
+- On plugin API 0.29 a key does not light by itself under a finger, and two quick taps on the same key count as one;
+  from 0.31 both work.

@@ -28,17 +28,38 @@
     "down": "Down",
     "message": "Message",
     "today": "Today {time}",
-    "sent_short": "Sent"
+    "sent_short": "Sent",
+    "delivered": "Delivered",
+    "not_delivered": "Not delivered",
+    "reacted": "+1",
+    "open_chat": "Open",
+    "battery": "{n}%",
+    "snr": "SNR {value}",
+    "direct": "direct",
+    "hops": "{n} hop | {n} hops",
+    "just_now": "just now",
+    "min_ago": "{n} min ago",
+    "hours_ago": "{n} h ago",
+    "shift": "Shift",
+    "symbols": "#+=",
+    "setting_popup": "Mesh chat popup",
+    "setting_sound": "Mesh chat sound"
   },
   "app": {
     "name": "Meshtastic chat",
-    "summary": "Chat on your Meshtastic mesh in the style of a phone's messages app: bubbles, a list of nodes, quick replies and a keyboard.",
+    "summary": "Chat on your Meshtastic mesh like on a phone: bubbles, reactions, delivery, a list of nodes with their battery and signal, a popup to answer from, quick replies and a keyboard.",
     "tile_name": "Mesh inbox",
     "card_name": "Mesh chat",
     "messages_entity": "Inbox sensor (sensor.mesh_inbox)",
     "nodes_entity": "Nodes sensor (sensor.mesh_directory)",
     "quick1": "Quick reply 1",
     "quick2": "Quick reply 2",
-    "quick3": "Quick reply 3"
+    "quick3": "Quick reply 3",
+    "setting_popup": "Popup for direct messages",
+    "setting_popup_hint": "A direct message lights the screen with who sent it, what, and the quick replies to answer from.",
+    "setting_sound": "Sound for new messages",
+    "setting_sound_hint": "A short chime on the speaker when a message comes in. It follows the screen's volume.",
+    "part_sound": "Chime on the speaker",
+    "part_sound_hint": "Builds in a short chime for a message that comes in. Only on a screen with a speaker."
   }
 }

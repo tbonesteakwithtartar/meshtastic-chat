@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0 - 2026-12-05
+- **The Nodes list fills itself**: every channel of your gateway by its own name, and every node the Meshtastic
+  integration knows, besides the ones in your config file. The gateway itself is left out.
+- **Node status** on the Nodes list: battery, SNR, hops ("direct" for none) and when it was last heard, for the nodes
+  the integration follows (the ones chosen in its options).
+- **History after a restart**: Home Assistant keeps the last 48 messages (sensor.mesh_log); the screen asks for the
+  newest of each chat when it starts, and for a chat's last 8 when you open it (script.mesh_history).
+- **Delivered**: a message you send asks the mesh for an acknowledgement. With the integration's Mesh Chat on, your
+  newest message then says Delivered, Sent or Not delivered.
+- **Reactions**: a reaction (a tapback from the Meshtastic app) shows as a small badge on the message it answers.
+- **Popup**: a direct message lights the screen with who sent it, what, and the quick replies to answer from, and
+  Open to go to the chat. Setting "Mesh chat popup".
+- **Chime**: on a screen with a speaker, a short chime for a message that comes in. Setting "Mesh chat sound".
+- **Keyboard**: a Shift key (capitals, and a capital by itself at the start of a sentence), and a second page of
+  symbols.
+- Your gateway and names move to their own file, /homeassistant/meshtastic_chat_config.yaml, so an update replaces
+  only the package. **Make that file before you put in the new package** (README, "Update from 0.6").
+
 ## 0.6.1 - 2026-12-05
 - Builds on the current Tessera release (plugin API 0.29), not only on its dev version (0.31). On 0.29 a key does
   not light by itself under a finger, and two quick taps on the same key count as one; from 0.31 both work as

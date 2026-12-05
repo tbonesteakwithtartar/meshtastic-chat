@@ -1,0 +1,15 @@
+# Your settings for the Meshtastic chat package. Save as /homeassistant/meshtastic_chat_config.yaml (beside
+# configuration.yaml, NOT in packages/), then check the configuration and restart.
+
+# Your gateway's node number (decimal): "gateway" in a meshtastic_api_text_message event (Developer tools, Events).
+gateway: 111111111
+
+# Seconds between two things reaching the screen, so quick messages are not merged.
+pace: 2
+
+# Optional. Channels and nodes are found by themselves from the integration; list them here to give them a name of
+# your own, or to keep them at the top of the screen's Nodes list. A channel is its number on your gateway.
+channels:
+  - { channel: 0, name: Primary }
+nodes:
+  - { id: 222222222, name: Anna }

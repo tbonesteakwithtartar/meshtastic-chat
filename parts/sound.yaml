@@ -1,0 +1,3 @@
+# Only on a screen with a speaker (the feature speaker, ts_speaker): a chime for a message that comes in.
+meshtastic_chat:
+  speaker: ts_speaker

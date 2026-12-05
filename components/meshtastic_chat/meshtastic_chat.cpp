@@ -1,8 +1,9 @@
 #include "meshtastic_chat.h"
 #include <algorithm>
+#include <cctype>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
-#include <cctype>
 #include <cstring>
 #include <string>
 
@@ -15,6 +16,8 @@ namespace tui = tessera::ui;
 
 static const char *const QUICK_IDS[QUICK] = {"q1", "q2", "q3"};
 static const char *const PARTS[] = {"p1", "p2", "p3", "p4", "p5"};
+static const char *const SEND_ACTION = "script.mesh_send";
+static const char *const HISTORY_COMMAND = "call_service:script.mesh_history";
 
 // Copies a text into a fixed place, and never cuts a character in half.
 template <size_t N> static void copy(char (&to)[N], const std::string &from) {
@@ -36,6 +39,28 @@ static std::string as_text(JsonVariantConst value) {
   std::string out;
   serializeJson(value, out);
   return out;
+}
+
+static uint32_t as_number(JsonVariantConst value) {
+  if (value.is<uint32_t>())
+    return value.as<uint32_t>();
+  if (value.is<double>())
+    return static_cast<uint32_t>(value.as<double>());
+  return static_cast<uint32_t>(strtoul(as_text(value).c_str(), nullptr, 10));
+}
+
+// The text of a message that came in pieces (p1 to p5) of at most 47 bytes, as the screen takes them.
+static std::string joined(JsonObjectConst o) {
+  std::string text;
+  for (const char *key : PARTS) {
+    const std::string part = as_text(o[key]);
+    if (part.empty())
+      continue;
+    if (!text.empty())
+      text += ' ';
+    text += part;
+  }
+  return text;
 }
 
 // ---- What the screen knows ----------------------------------------------------------------------------------
@@ -100,7 +125,19 @@ static Conversation *obtain(Store &s, const char *key, const std::string &name) 
   return pick;
 }
 
-static void add_message(Store &s, const std::string &key, const std::string &sender, const std::string &text) {
+static Message &push(Conversation &c) {
+  if (c.count == HISTORY) {
+    memmove(&c.history[0], &c.history[1], sizeof(Message) * (HISTORY - 1));
+    c.count--;
+  }
+  Message &m = c.history[c.count++];
+  memset(&m, 0, sizeof m);
+  return m;
+}
+
+// A message came in now, or you sent one: it goes in its chat, and is announced when it is someone else's.
+static void add_message(MeshtasticChat *plugin, Store &s, const std::string &key, const std::string &sender,
+                        const std::string &text, uint32_t id) {
   const bool mine = sender.empty();  // Home Assistant leaves the sender empty for what you sent yourself
   const bool direct = key[0] == 'n';
   Conversation *c = obtain(s, key.c_str(), (direct && !mine) ? sender : std::string());
@@ -108,21 +145,64 @@ static void add_message(Store &s, const std::string &key, const std::string &sen
     return;
   if (direct && !mine)
     copy(c->name, sender);
-  if (c->count == HISTORY) {
-    memmove(&c->history[0], &c->history[1], sizeof(Message) * (HISTORY - 1));
-    c->count--;
-  }
-  Message &m = c->history[c->count++];
+  Message &m = push(*c);
   copy(m.sender, sender);
   copy(m.text, text);
   m.at = tessera::epoch();
+  m.id = id;
   m.mine = mine;
+  m.delivery = PENDING;
   c->last = ++s.clock;
   if (!mine && strcmp(s.viewing, c->key) != 0 && c->unread < 99)
     c->unread++;
+  if (!mine && plugin != nullptr)
+    plugin->announce(s, *c, m);
 }
 
-static void read_message(Store &s, JsonObjectConst e) {
+// A reaction goes on the message it answers; one to a message of yours whose id the screen never learned goes on
+// your newest message of that chat.
+static void add_reaction(Store &s, const std::string &key, uint32_t ref, const std::string &emoji) {
+  Conversation *c = find(s, key.c_str());
+  if (c == nullptr)
+    return;
+  Message *target = nullptr;
+  for (int i = c->count - 1; i >= 0 && target == nullptr; i--) {
+    if (ref != 0 && c->history[i].id == ref)
+      target = &c->history[i];
+  }
+  for (int i = c->count - 1; i >= 0 && target == nullptr; i--) {
+    if (c->history[i].mine)
+      target = &c->history[i];
+  }
+  if (target != nullptr)
+    copy(target->reaction, emoji);
+}
+
+static uint8_t delivery_of(const std::string &status) {
+  if (status == "delivered")
+    return DELIVERED;
+  if (status == "no_ack" || status == "failed")
+    return NO_ACK;
+  if (status == "sent")
+    return SENT;
+  return PENDING;
+}
+
+// The delivery report of a message you sent: the newest of yours with that text.
+static void add_status(Store &s, const std::string &key, const std::string &status, const std::string &text) {
+  Conversation *c = find(s, key.c_str());
+  if (c == nullptr)
+    return;
+  for (int i = c->count - 1; i >= 0; i--) {
+    Message &m = c->history[i];
+    if (m.mine && (text.empty() || strncmp(m.text, text.c_str(), sizeof m.text - 1) == 0)) {
+      m.delivery = delivery_of(status);
+      return;
+    }
+  }
+}
+
+static void read_message(MeshtasticChat *plugin, Store &s, JsonObjectConst e) {
   s.saw_messages = true;
   s.too_large = as_text(e["wait"]) == "too_large";
   if (s.too_large)
@@ -130,23 +210,48 @@ static void read_message(Store &s, JsonObjectConst e) {
   const std::string stamp = as_text(e["state"]);
   if (stamp.empty() || stamp == "unknown" || stamp == "unavailable" || stamp == s.stamp)
     return;
+  copy(s.stamp, stamp);
+  if (!s.primed) {
+    // What the inbox shows when the screen starts is old: the history from Home Assistant has it.
+    s.primed = true;
+    return;
+  }
   JsonObjectConst attributes = e["attributes"];
   const std::string key = as_text(attributes["key"]);
   if (!valid_key(key))
     return;
-  std::string text;
-  for (const char *part_key : PARTS) {
-    const std::string part = as_text(attributes[part_key]);
-    if (part.empty())
-      continue;
+  const std::string kind = as_text(attributes["kind"]);
+  const std::string text = joined(attributes);
+  if (kind == "status") {
+    add_status(s, key, as_text(attributes["status"]), text);
+  } else if (kind == "react") {
     if (!text.empty())
-      text += ' ';
-    text += part;
+      add_reaction(s, key, as_number(attributes["ref"]), text);
+  } else if (!text.empty()) {
+    add_message(plugin, s, key, as_text(attributes["sender"]), text, as_number(attributes["id"]));
   }
-  if (text.empty())
-    return;
-  copy(s.stamp, stamp);
-  add_message(s, key, as_text(attributes["sender"]), text);
+}
+
+// "n123|87|6.2|1|1796478600": battery, SNR, hops and when it was last heard; an empty field is not known.
+static void read_status(Entry &e, const std::string &line) {
+  std::string field[5];
+  int n = 0;
+  size_t from = 0;
+  while (n < 5) {
+    const size_t bar = line.find('|', from);
+    field[n++] = line.substr(from, bar == std::string::npos ? std::string::npos : bar - from);
+    if (bar == std::string::npos)
+      break;
+    from = bar + 1;
+  }
+  if (!field[1].empty())
+    e.battery = static_cast<int8_t>(std::max(0, std::min(100, atoi(field[1].c_str()))));
+  if (!field[2].empty())
+    e.snr10 = static_cast<int16_t>(atof(field[2].c_str()) * 10.0 + (atof(field[2].c_str()) < 0 ? -0.5 : 0.5));
+  if (!field[3].empty())
+    e.hops = static_cast<int8_t>(std::max(0, std::min(15, atoi(field[3].c_str()))));
+  if (!field[4].empty())
+    e.heard = static_cast<uint32_t>(strtoul(field[4].c_str(), nullptr, 10));
 }
 
 static void read_directory(Store &s, JsonObjectConst e) {
@@ -170,11 +275,23 @@ static void read_directory(Store &s, JsonObjectConst e) {
     Entry &d = s.directory[n++];
     copy(d.key, key);
     copy(d.label, line.substr(bar + 1));
+    d.battery = -1;
+    d.hops = -1;
+    d.snr10 = INT16_MIN;
+    d.heard = 0;
   }
   s.directory_count = n;
+  for (JsonVariantConst item : e["attributes"]["status"].as<JsonArrayConst>()) {
+    const std::string line = as_text(item);
+    const std::string key = line.substr(0, line.find('|'));
+    for (int i = 0; i < s.directory_count; i++) {
+      if (key == s.directory[i].key)
+        read_status(s.directory[i], line);
+    }
+  }
 }
 
-static void ingest(Store &s, JsonObjectConst data) {
+static void ingest(MeshtasticChat *plugin, Store &s, JsonObjectConst data) {
   JsonObjectConst entities = data["entities"];
   if (entities.isNull())
     return;
@@ -183,7 +300,84 @@ static void ingest(Store &s, JsonObjectConst data) {
     read_directory(s, nodes);
   JsonObjectConst messages = entities["messages"];
   if (!messages.isNull())
-    read_message(s, messages);
+    read_message(plugin, s, messages);
+}
+
+// The answer of script.mesh_history: {"c": "<key>" or "", "m": [newest first]}. For "" the newest message of each
+// chat, for the list; for a key that chat's last messages, which take the place of what the screen had of it, with
+// what came in since the answer was made kept after them.
+static void read_history(Store &s, JsonObjectConst answer) {
+  const std::string want = as_text(answer["c"]);
+  JsonArrayConst list = answer["m"].as<JsonArrayConst>();
+  if (list.isNull())
+    return;
+  const size_t n = list.size();
+  if (want.empty()) {
+    for (size_t i = n; i-- > 0;) {  // oldest first, so the newest ends up on top of the list
+      JsonObjectConst o = list[i];
+      const std::string key = as_text(o["k"]);
+      if (!valid_key(key))
+        continue;
+      const std::string sender = as_text(o["s"]);
+      Conversation *c = obtain(s, key.c_str(), key[0] == 'n' ? sender : std::string());
+      if (c == nullptr || c->count > 0)
+        continue;
+      Message &m = push(*c);
+      copy(m.sender, sender);
+      copy(m.text, as_text(o["p1"]));
+      m.at = as_number(o["t"]);
+      m.mine = sender.empty();
+      m.delivery = SENT;
+      c->last = ++s.clock;
+    }
+    return;
+  }
+  if (!valid_key(want))
+    return;
+  Conversation *c = find(s, want.c_str());
+  if (c == nullptr)
+    c = obtain(s, want.c_str(), std::string());
+  if (c == nullptr)
+    return;
+  static Message live[HISTORY];  // what came in after the answer was made (the screen has one loop: one at a time)
+  int live_count = 0;
+  uint32_t newest = 0;
+  for (size_t i = 0; i < n; i++)
+    newest = std::max(newest, as_number(list[i]["t"]));
+  for (int i = 0; i < c->count; i++) {
+    if (c->history[i].at > newest)
+      live[live_count++] = c->history[i];
+  }
+  c->count = 0;
+  for (size_t i = std::min<size_t>(n, HISTORY); i-- > 0;) {
+    JsonObjectConst o = list[i];
+    Message &m = push(*c);
+    const std::string sender = as_text(o["s"]);
+    copy(m.sender, sender);
+    copy(m.text, joined(o));
+    copy(m.reaction, as_text(o["r"]));
+    m.at = as_number(o["t"]);
+    m.id = as_number(o["i"]);
+    m.mine = sender.empty();
+    const std::string status = as_text(o["st"]);
+    m.delivery = status.empty() ? static_cast<uint8_t>(SENT) : delivery_of(status);
+    if (c->key[0] == 'n' && !m.mine && !c->name[0])
+      copy(c->name, sender);
+  }
+  // What came in while the answer was on its way, unless the answer has it already (the same id, or the same sender
+  // and text: the screen's clock and Home Assistant's differ by a moment).
+  const int restored = c->count;
+  for (int i = 0; i < live_count; i++) {
+    bool known = false;
+    for (int k = 0; k < restored && !known; k++) {
+      const Message &r = c->history[k];
+      known = (live[i].id != 0 && r.id == live[i].id) ||
+              (r.mine == live[i].mine && strcmp(r.sender, live[i].sender) == 0 && strcmp(r.text, live[i].text) == 0);
+    }
+    if (!known)
+      push(*c) = live[i];
+  }
+  c->restored = true;
 }
 
 static std::string who_of(MeshtasticChat *plugin, const Message &m) {
@@ -203,12 +397,6 @@ static std::string name_of(MeshtasticChat *plugin, const Store &s, const Convers
   return node_label(c.key);
 }
 
-static std::string describe(MeshtasticChat *plugin, const Entry &e) {
-  if (e.key[0] == 'c')
-    return tessera::format(plugin->text("channel"), atol(e.key + 1));
-  return node_label(e.key);
-}
-
 // The time of a message as a chat app writes it: the clock today, the day before that.
 static std::string when(uint32_t at) {
   if (at == 0)
@@ -216,8 +404,58 @@ static std::string when(uint32_t at) {
   return tessera::days_from_today(at) == 0 ? tessera::clock_text(at) : tessera::date_text(at);
 }
 
+// "87% · SNR 6.5 · 1 hop · 5 min ago" for a node the integration follows; its id for one it does not; the channel's
+// number for a channel.
+static std::string describe(MeshtasticChat *plugin, const Entry &e) {
+  if (e.key[0] == 'c')
+    return tessera::format(plugin->text("channel"), atol(e.key + 1));
+  std::string out;
+  const char *dot = tui::covers(" · ", Font::BODY) ? " · " : ", ";
+  auto add = [&](const std::string &part) {
+    if (part.empty())
+      return;
+    if (!out.empty())
+      out += dot;
+    out += part;
+  };
+  if (e.battery >= 0)
+    add(tessera::format(plugin->text("battery"), e.battery));
+  if (e.snr10 != INT16_MIN) {
+    char snr[16];
+    snprintf(snr, sizeof snr, "%.1f", e.snr10 / 10.0);
+    add(tessera::fill(plugin->text("snr"), "value", snr));
+  }
+  if (e.hops == 0)
+    add(plugin->text("direct"));
+  else if (e.hops > 0)
+    add(tessera::format(plugin->text("hops"), e.hops));
+  const uint32_t now = tessera::epoch();
+  if (e.heard != 0 && now != 0) {
+    const uint32_t ago = now > e.heard ? now - e.heard : 0;
+    if (ago < 90)
+      add(plugin->text("just_now"));
+    else if (ago < 3600)
+      add(tessera::format(plugin->text("min_ago"), ago / 60));
+    else if (ago < 86400)
+      add(tessera::format(plugin->text("hours_ago"), ago / 3600));
+    else
+      add(tessera::date_text(e.heard));
+  }
+  return out.empty() ? node_label(e.key) : out;
+}
+
+// Send a text to a chat through Home Assistant (script.mesh_send).
+static bool send_text(const char *key, const char *text) {
+  if (!text[0] || !valid_key(key))
+    return false;
+  JsonDocument fields;
+  fields["conversation"] = std::string(key);
+  fields["text"] = std::string(text);
+  return tessera::action(SEND_ACTION, "", fields);
+}
+
 // How wide and how many lines a text takes in Font::BODY when it wraps at `limit` pixels, as a label wraps it:
-// at spaces, and a word longer than a line over several.
+// at spaces, and a word longer than a line over several. `last` is the width of its last line.
 static void measure(const char *text, int limit, int &width, int &lines, int &last) {
   const std::string s = text;
   const int space = tui::text_width(" ", Font::BODY);
@@ -332,6 +570,7 @@ class InboxTile : public tessera::Tile {
     tile_ = c.tile;
     copy(name_, c.name);
     store_ = plugin_->store(c.tile);
+    store_->tile = c.tile;
     for (int i = 0; i < QUICK; i++)
       copy(store_->quick[i], std::string(c.options[QUICK_IDS[i]] | ""));
 
@@ -375,7 +614,7 @@ class InboxTile : public tessera::Tile {
   }
 
   void on_state(JsonObjectConst data) override {
-    ingest(*store_, data);
+    ingest(plugin_, *store_, data);
     refresh();
   }
 
@@ -473,18 +712,22 @@ class ChatCard : public tessera::Card {
     top_ = tab_h_ + gap_ * 2;
     bar_h_ = std::max(tui::mm(8), key_line_ + gap_ * 2);
     compact_ = !tui::large();
-    chevron_ = tui::covers(" ›", Font::BODY) ? " ›" : "";
-    dots_ = tui::covers("●○", Font::BODY);
+    chevron_ = tui::covers(" \u203A", Font::BODY) ? " \u203A" : "";
+    dots_ = tui::covers("\u25CF\u25CB", Font::BODY);
     build_tabs();
     build_rows();
     build_pager();
     build_chat();
     build_keyboard();
     show(LIST);
+    if (store_->open_key[0]) {  // opened from the popup: straight into that chat
+      enter(store_->open_key);
+      store_->open_key[0] = 0;
+    }
   }
 
   void on_state(JsonObjectConst data) override {
-    ingest(*store_, data);
+    ingest(plugin_, *store_, data);
     render();
   }
 
@@ -536,26 +779,43 @@ class ChatCard : public tessera::Card {
         send(store_->quick[b->index]);
         break;
       case TYPE:
+        shift_ = capital_next();
         show(KEYBOARD);
         break;
-      case KEY:
-        append((numbers_ ? NUMBERS : LETTERS)[b->index]);
+      case KEY: {
+        char ch = keys()[b->index];
+        if (!numbers_ && shift_)
+          ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
+        append(ch);
+        shift_ = capital_next();
         break;
+      }
       case SPACE:
         append(' ');
+        shift_ = capital_next();
         break;
       case BACKSPACE: {
         const size_t n = strlen(store_->draft);
         if (n > 0)
           store_->draft[n - 1] = 0;
+        shift_ = capital_next();
         break;
       }
       case MODE:
         numbers_ = !numbers_;
+        symbols_ = false;
+        break;
+      case SHIFT:  // a capital for the next letter; on the numbers, the second page of symbols
+        if (numbers_)
+          symbols_ = !symbols_;
+        else
+          shift_ = !shift_;
         break;
       case SEND:
-        if (store_->draft[0] && send(store_->draft))
+        if (store_->draft[0] && send(store_->draft)) {
           store_->draft[0] = 0;  // the keyboard stays, for the next line
+          shift_ = capital_next();
+        }
         break;
     }
     render();
@@ -581,7 +841,7 @@ class ChatCard : public tessera::Card {
   static constexpr uint8_t CHATS = CHAT | KEYBOARD;
   static constexpr uint8_t EVERY = LISTS | CHATS;
 
-  enum Action : uint8_t { TAB, OPEN_ROW, UP, DOWN, QUICK_REPLY, TYPE, KEY, SPACE, BACKSPACE, MODE, SEND };
+  enum Action : uint8_t { TAB, OPEN_ROW, UP, DOWN, QUICK_REPLY, TYPE, KEY, SPACE, BACKSPACE, MODE, SHIFT, SEND };
 
   // How a block is painted (apply).
   enum Paint : uint8_t {
@@ -624,12 +884,23 @@ class ChatCard : public tessera::Card {
     lv_obj_t *block, *dot, *avatar, *letters, *title, *sub, *time, *line;
   };
   struct Bubble {
-    lv_obj_t *tail, *block, *text, *name, *stamp;
+    lv_obj_t *tail, *block, *text, *name, *stamp, *react, *react_label;
     int tail_part, part;
   };
   // Both have 26 characters, so the same keys serve both.
   static constexpr const char *LETTERS = "qwertyuiopasdfghjklzxcvbnm";
   static constexpr const char *NUMBERS = "1234567890-/:;()&@\".,?!'+=";
+  static constexpr const char *SYMBOLS = "[]{}#%^*+=_\\|~<>$&@:;.,?!'";  // 26 as well
+
+  const char *keys() const { return numbers_ ? (symbols_ ? SYMBOLS : NUMBERS) : LETTERS; }
+
+  // A capital at the start of the message and of a sentence, as a phone's keyboard does.
+  bool capital_next() const {
+    const size_t n = strlen(store_->draft);
+    if (n == 0)
+      return true;
+    return n >= 2 && store_->draft[n - 1] == ' ' && strchr(".!?", store_->draft[n - 2]) != nullptr;
+  }
 
   // ---- Making the parts (open only) ----
 
@@ -844,6 +1115,11 @@ class ChatCard : public tessera::Card {
       b.name = add_line(CHATS, Font::BODY, theme::MUTED, 0, 0, 1);
       b.stamp = add_line(CHATS, Font::BODY, theme::MUTED, 0, 0, width_);
       lv_obj_set_style_text_align(b.stamp, LV_TEXT_ALIGN_CENTER, 0);
+      // A reaction: a small round badge on the bubble's top corner, as a phone's tapback.
+      b.react = add_block(CHATS, 0, 0, 1, 1, CHIP, false);
+      round(b.react);
+      b.react_label = add_line(CHATS, Font::BODY, theme::INK, 0, 0, 1);
+      lv_obj_set_style_text_align(b.react_label, LV_TEXT_ALIGN_CENTER, 0);
     }
     // The quick replies as chips, and Type.
     const int y = height_ - bar_h_;
@@ -885,16 +1161,20 @@ class ChatCard : public tessera::Card {
     const int u = width_ / 10;
     add_button(KEYBOARD, MODE, 0, 0, last, u * 2, key_h, plugin_->text("numbers"), FUNCTION, theme::INK);
     mode_label_ = buttons_.data()[buttons_.size() - 1].label;
-    add_button(KEYBOARD, SPACE, 0, u * 2, last, u * 5, key_h, plugin_->text("space"), KEYCAP, theme::INK);
-    const std::string del = tui::covers("⌫", Font::BODY_LARGE) ? "⌫" : plugin_->text("del");
-    add_button(KEYBOARD, BACKSPACE, 0, u * 7, last, width_ - u * 7, key_h, del, FUNCTION, theme::INK);
+    add_button(KEYBOARD, SHIFT, 0, u * 2, last, u * 2, key_h, "", FUNCTION, theme::INK);
+    shift_part_ = static_cast<int>(parts_.size()) - 2;
+    shift_label_ = buttons_.data()[buttons_.size() - 1].label;
+    copy(shift_glyph_, std::string(tui::covers("\u21E7", Font::BODY_LARGE) ? "\u21E7" : plugin_->text("shift")));
+    add_button(KEYBOARD, SPACE, 0, u * 4, last, u * 4, key_h, plugin_->text("space"), KEYCAP, theme::INK);
+    const std::string del = tui::covers("\u232B", Font::BODY_LARGE) ? "\u232B" : plugin_->text("del");
+    add_button(KEYBOARD, BACKSPACE, 0, u * 8, last, width_ - u * 8, key_h, del, FUNCTION, theme::INK);
 
     // The line you type in a rounded field, and the send key inside its right end: a blue disc with an arrow up.
     lv_obj_t *field = add_block(KEYBOARD, gap_, draft_y, width_ - gap_ * 2, draft_h - gap_, FIELD, false);
     round(field);
-    const std::string arrow = tui::covers("↑", Font::TITLE) ? "↑" : plugin_->text("send");
+    const std::string arrow = tui::covers("\u2191", Font::TITLE) ? "\u2191" : plugin_->text("send");
     const int send_d = draft_h - gap_ * 3;
-    const int send_w = arrow == "↑" ? send_d : std::max(send_d, tui::text_width(arrow, Font::TITLE) + pad_ * 2);
+    const int send_w = arrow == "\u2191" ? send_d : std::max(send_d, tui::text_width(arrow, Font::TITLE) + pad_ * 2);
     const int send_x = width_ - gap_ * 2 - send_w;
     draft_w_ = send_x - gap_ - pad_ * 3;
     draft_ = add_line(KEYBOARD, Font::BODY_LARGE, theme::INK, gap_ + pad_ * 2, draft_y + (draft_h - gap_ - key_line_) / 2,
@@ -961,6 +1241,10 @@ class ChatCard : public tessera::Card {
     snprintf(store_->viewing, sizeof store_->viewing, "%s", c->key);
     c->unread = 0;
     feedback_ticks_ = 0;
+    if (!c->restored) {  // its history from Home Assistant, once after the screen started
+      c->restored = true;
+      plugin_->ask_history(c->key);
+    }
     show(CHAT);
   }
 
@@ -990,10 +1274,7 @@ class ChatCard : public tessera::Card {
     Conversation *c = chat();
     if (!text[0] || c == nullptr)
       return false;
-    JsonDocument fields;
-    fields["conversation"] = std::string(c->key);
-    fields["text"] = std::string(text);
-    sent_ = tessera::action("script.mesh_send", "", fields);
+    sent_ = send_text(c->key, text);
     feedback_ticks_ = 4;
     laid_ = -1;
     return sent_;
@@ -1112,7 +1393,7 @@ class ChatCard : public tessera::Card {
     std::string where;
     if (pages > 1 && dots_ && pages <= 8) {
       for (int i = 0; i < pages; i++)
-        where += i == page() ? "●" : "○";
+        where += i == page() ? "\u25CF" : "\u25CB";
     } else if (pages > 1) {
       where = std::to_string(page() + 1) + " / " + std::to_string(pages);
     }
@@ -1128,14 +1409,21 @@ class ChatCard : public tessera::Card {
     const int bottom = view_ == KEYBOARD ? keyboard_bottom_ : chat_bottom_;
     // Over the keyboard of a small screen there is no room for the chat: the line you type says what failed there.
     const bool room = bottom - top_ >= body_h_ * 2;
-    const bool feedback = feedback_ticks_ > 0 && room;
+    // "Sent to Home Assistant" over the chat; with the keyboard open the room is the bubbles', and the line you type
+    // says when something failed.
+    const bool feedback = feedback_ticks_ > 0 && room && view_ == CHAT;
     tui::set_text(status_, feedback ? plugin_->text(sent_ ? "sent" : "failed") : "");
     tui::set_text(chat_hint_, c->count == 0 && room ? plugin_->text("empty") : "");
     if (view_ == KEYBOARD)
       render_draft();
     // Lay the bubbles out again only when something changed: measuring the words takes a moment.
-    const int stamp = (current_ << 20) ^ (c->count << 16) ^ static_cast<int>(store_->clock) ^ (view_ << 24) ^
-                      (feedback ? 1 << 28 : 0);
+    uint32_t marks = 0;  // a delivery report or a reaction changes the layout too
+    for (int i = 0; i < c->count; i++)
+      marks = marks * 31u + c->history[i].delivery * 7u + static_cast<unsigned char>(c->history[i].reaction[0]) +
+              static_cast<unsigned char>(c->history[i].reaction[1]) * 3u;
+    const int stamp = static_cast<int>((static_cast<uint32_t>(current_) << 20) ^ (static_cast<uint32_t>(c->count) << 16) ^
+                                       store_->clock ^ (static_cast<uint32_t>(view_) << 24) ^
+                                       (feedback ? 1u << 28 : 0u) ^ (marks << 4));
     if (stamp == laid_)
       return;
     laid_ = stamp;
@@ -1172,7 +1460,11 @@ class ChatCard : public tessera::Card {
       y -= body_h_ + gap_ / 2;
       lv_obj_set_pos(sent_label_, 0, y);
       lv_obj_set_width(sent_label_, width_ - side);
-      tui::set_text(sent_label_, plugin_->text("sent_short"));
+      const uint8_t delivery = c.history[c.count - 1].delivery;
+      tui::set_text(sent_label_, plugin_->text(delivery == DELIVERED ? "delivered"
+                                               : delivery == NO_ACK   ? "not_delivered"
+                                                                      : "sent_short"));
+      tui::set_tone(sent_label_, delivery == NO_ACK ? Tone::ALERT : Tone::NORMAL, theme::MUTED);
       y -= gap_ / 2;
     }
     for (int i = c.count - 1; i >= 0 && used < HISTORY; i--) {
@@ -1191,7 +1483,9 @@ class ChatCard : public tessera::Card {
       const int w = text_w + pad_ * 4;
       const int text_h_full = lines * body_h_;
       int h = pad_ * 2 + text_h_full;
-      const int above = (name ? body_h_ : 0) + (stamp.empty() ? 0 : body_h_ + gap_);
+      const bool reacted = m.reaction[0] != 0;
+      const int pill_h = body_h_ + gap_;
+      const int above = (name ? body_h_ : 0) + (stamp.empty() ? 0 : body_h_ + gap_) + (reacted ? pill_h / 2 : 0);
       if (y - h - above < top) {
         if (used > 0)
           break;
@@ -1220,6 +1514,20 @@ class ChatCard : public tessera::Card {
       show_part(b.block, true);
       show_part(b.text, true);
       show_part(b.tail, tail);
+      show_part(b.react, reacted);
+      show_part(b.react_label, reacted);
+      if (reacted) {
+        const std::string mark = tui::covers(m.reaction, Font::BODY) ? std::string(m.reaction)
+                                                                     : std::string(plugin_->text("reacted"));
+        const int pill_w = std::max(pill_h, tui::text_width(mark, Font::BODY) + pad_ * 2);
+        const int px = m.mine ? std::max(0, x - pill_w / 3) : std::min(width_ - pill_w, x + w - pill_w * 2 / 3);
+        lv_obj_set_pos(b.react, px, y - pill_h / 2);
+        lv_obj_set_size(b.react, pill_w, pill_h);
+        lv_obj_set_pos(b.react_label, px, y - pill_h / 2 + (pill_h - body_h_) / 2);
+        lv_obj_set_width(b.react_label, pill_w);
+        tui::set_text(b.react_label, mark);
+        y -= pill_h / 2;
+      }
       show_part(b.name, name);
       if (name) {
         y -= body_h_;
@@ -1235,8 +1543,11 @@ class ChatCard : public tessera::Card {
       }
       y -= (older != nullptr && same_side(m, *older) && stamp.empty()) ? std::max(2, gap_ / 2) : gap_ * 2;
     }
+    if (used == 0)
+      show_part(sent_label_, false);  // never a delivery without its bubble
     for (int i = used; i < HISTORY; i++) {
-      for (lv_obj_t *o : {bubbles_[i].tail, bubbles_[i].block, bubbles_[i].text, bubbles_[i].name, bubbles_[i].stamp})
+      for (lv_obj_t *o : {bubbles_[i].tail, bubbles_[i].block, bubbles_[i].text, bubbles_[i].name, bubbles_[i].stamp,
+                          bubbles_[i].react, bubbles_[i].react_label})
         show_part(o, false);
     }
   }
@@ -1256,13 +1567,19 @@ class ChatCard : public tessera::Card {
       shown = plugin_->text("failed");
     tui::set_text(draft_, shown);
     tui::set_color(draft_, empty ? theme::MUTED : theme::INK);
-    const char *keys = numbers_ ? NUMBERS : LETTERS;
+    const char *now = keys();
     for (size_t i = 0; i < buttons_.size(); i++) {
       const Button &b = buttons_.data()[i];
-      if (b.action == KEY)
-        tui::set_text(b.label, std::string(1, keys[b.index]));
+      if (b.action != KEY)
+        continue;
+      char ch = now[b.index];
+      if (!numbers_ && shift_)
+        ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
+      tui::set_text(b.label, std::string(1, ch));
     }
     tui::set_text(mode_label_, plugin_->text(numbers_ ? "letters" : "numbers"));
+    tui::set_text(shift_label_, numbers_ ? std::string(plugin_->text(symbols_ ? "numbers" : "symbols")) : std::string(shift_glyph_));
+    repaint(shift_part_, (numbers_ ? symbols_ : shift_) ? KEYCAP : FUNCTION);  // lit while it is on
   }
 
   MeshtasticChat *plugin_;
@@ -1273,7 +1590,12 @@ class ChatCard : public tessera::Card {
   int current_{-1}, list_page_{0}, node_page_{0}, feedback_ticks_{0}, laid_{-1};
   View view_{LIST};
   bool numbers_{false};
+  bool symbols_{false};
+  bool shift_{false};
   bool sent_{false};
+  int shift_part_{0};
+  lv_obj_t *shift_label_{nullptr};
+  char shift_glyph_[16]{};  // the Shift key's arrow, or its word where the font has no arrow
   bool compact_{false};
   bool dots_{false};
   const char *chevron_{""};
@@ -1296,6 +1618,144 @@ class ChatCard : public tessera::Card {
 
 constexpr const char *ChatCard::LETTERS;
 constexpr const char *ChatCard::NUMBERS;
+constexpr const char *ChatCard::SYMBOLS;
+
+// ---- The popup ----------------------------------------------------------------------------------------------
+// A direct message that comes in while its chat is not open: the screen lights up with who sent it and what, and the
+// quick replies under it, as a phone's notification you answer from. Open goes to the chat. Only with the setting
+// "Mesh chat popup" on (a popup that shows by itself needs a setting, Tessera's rule).
+
+class ReplyPopup : public tessera::Popup {
+ public:
+  ReplyPopup(MeshtasticChat *plugin, Store *store, const char *key, const std::string &title, const std::string &text)
+      : plugin_(plugin), store_(store) {
+    snprintf(key_, sizeof key_, "%s", key);
+    copy(title_text_, title);
+    copy(body_text_, text);
+  }
+
+  void open(const tessera::PopupContext &c) override {
+    const int gap = tui::mm(1);
+    const int title_h = tui::line_height(Font::TITLE);
+    const int body_h = tui::line_height(Font::BODY);
+    const int key_h = std::max(tui::mm(8), tui::line_height(Font::BODY_LARGE) + gap * 2);
+    width_ = c.width;
+
+    // The first row: the avatar as large as the close key, and the name, on one line with the key.
+    avatar_ = tui::block(c.parent, theme::CARD);
+    lv_obj_set_pos(avatar_, 0, 0);
+    lv_obj_set_size(avatar_, c.key, c.key);
+    round(avatar_);
+    paint_avatar(avatar_);
+    letters_ = tui::label(c.parent, Font::TITLE, theme::INSTRUMENT_INK);
+    lv_obj_set_pos(letters_, 0, (c.key - title_h) / 2);
+    lv_obj_set_width(letters_, c.key);
+    lv_obj_set_style_text_align(letters_, LV_TEXT_ALIGN_CENTER, 0);
+    tui::set_text(letters_, initials(title_text_, key_[0] == 'c'));
+    title_ = tui::label(c.parent, Font::TITLE, theme::INK);
+    lv_obj_set_pos(title_, c.key + gap * 2, (c.key - title_h) / 2);
+    lv_obj_set_width(title_, c.width - c.key - gap * 2 - c.corner);
+    tui::set_text(title_, title_text_);
+
+    // The message: its first lines, as many as the glass leaves room for.
+    int y = c.key + gap * 2;
+    int lines = 1, w = 0, last = 0;
+    measure(body_text_, c.width - 4, w, lines, last);
+    const int room = c.height - y - key_h - gap * 3;
+    lines = std::max(1, std::min({lines, 4, room / std::max(1, body_h)}));
+    body_ = tui::text(c.parent, Font::BODY, theme::INK);
+    lv_obj_set_pos(body_, 0, y);
+    lv_obj_set_size(body_, c.width, lines * body_h);
+    tui::set_text(body_, body_text_);
+    y += lines * body_h + gap * 2;
+
+    // The quick replies and Open, as chips; "Sent" takes their place after a tap.
+    keys_y_ = y;
+    key_h_ = key_h;
+    const int n = QUICK + 1;
+    const int kw = c.width / n;
+    for (int i = 0; i < n; i++) {
+      const bool open_key = i == QUICK;
+      lv_obj_t *chip = tui::block(c.parent, open_key ? theme::ACCENT : theme::CARD);
+      lv_obj_set_pos(chip, i * kw, y);
+      lv_obj_set_size(chip, kw - gap, key_h);
+      round(chip);
+      if (!open_key) {
+        lv_obj_set_style_bg_color(chip, tui::card_color(), 0);
+        edge(chip, std::max(1, tui::px(1)), grey(56, 70));
+      }
+      if (tessera::PLUGIN_API_MINOR >= 31)
+        tui::takes_taps(chip);
+      lv_obj_t *label = tui::label(c.parent, open_key ? Font::TITLE : Font::BODY_LARGE,
+                                   open_key ? theme::ON_ACCENT : theme::ACCENT);
+      lv_obj_set_pos(label, i * kw, y + (key_h - tui::line_height(open_key ? Font::TITLE : Font::BODY_LARGE)) / 2);
+      lv_obj_set_width(label, kw - gap);
+      lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+      tui::set_text(label, open_key ? std::string(plugin_->text("open_chat")) : std::string(store_->quick[i]));
+      chips_[i] = chip;
+      chip_labels_[i] = label;
+    }
+    kw_ = kw;
+    sent_ = tui::label(c.parent, Font::BODY_LARGE, theme::MUTED);
+    lv_obj_set_pos(sent_, 0, y + (key_h - tui::line_height(Font::BODY_LARGE)) / 2);
+    lv_obj_set_width(sent_, c.width);
+    lv_obj_set_style_text_align(sent_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_add_flag(sent_, LV_OBJ_FLAG_HIDDEN);
+  }
+
+  void on_tick(uint32_t) override {
+    if (closing_ > 0 && --closing_ == 0)
+      tessera::close_popup(plugin_);
+  }
+
+  void on_theme() override {
+    paint_avatar(avatar_);
+    tui::set_color(letters_, theme::INSTRUMENT_INK);
+    tui::set_color(title_, theme::INK);
+    tui::set_color(body_, theme::INK);
+    for (int i = 0; i < QUICK; i++) {
+      lv_obj_set_style_bg_color(chips_[i], tui::card_color(), 0);
+      edge(chips_[i], std::max(1, tui::px(1)), grey(56, 70));
+      tui::set_color(chip_labels_[i], theme::ACCENT);
+    }
+    tui::set_fill(chips_[QUICK], Tone::NORMAL, theme::ACCENT);
+    tui::set_color(chip_labels_[QUICK], theme::ON_ACCENT);
+  }
+
+  void on_tap() override {
+    const tessera::Point p = tessera::tap_point();
+    if (closing_ > 0 || p.y < keys_y_ || p.y >= keys_y_ + key_h_ || kw_ <= 0)
+      return;
+    const int i = std::min(QUICK, p.x / kw_);
+    if (i == QUICK) {  // Open: the card, straight into this chat
+      snprintf(store_->open_key, sizeof store_->open_key, "%s", key_);
+      tessera::close_popup(plugin_);
+      tessera::open_card(plugin_->plugin_id(), "chat", "", store_->tile, plugin_->text("title"));
+      return;
+    }
+    const bool ok = send_text(key_, store_->quick[i]);
+    for (int k = 0; k <= QUICK; k++) {
+      lv_obj_add_flag(chips_[k], LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(chip_labels_[k], LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_remove_flag(sent_, LV_OBJ_FLAG_HIDDEN);
+    tui::set_text(sent_, plugin_->text(ok ? "sent" : "failed"));
+    closing_ = 2;  // seen, then gone
+  }
+
+ private:
+  MeshtasticChat *plugin_;
+  Store *store_;
+  char key_[12]{};
+  char title_text_[40]{};
+  char body_text_[240]{};
+  int width_{0}, keys_y_{0}, key_h_{0}, kw_{0}, closing_{0};
+  lv_obj_t *avatar_{nullptr}, *letters_{nullptr}, *title_{nullptr}, *body_{nullptr}, *sent_{nullptr};
+  lv_obj_t *chips_[QUICK + 1]{};
+  lv_obj_t *chip_labels_[QUICK + 1]{};
+};
+
+// ---- The plugin -----------------------------------------------------------------------------------------------
 
 Store *MeshtasticChat::store(int tile) {
   for (size_t i = 0; i < stores_.size(); i++) {
@@ -1303,6 +1763,7 @@ Store *MeshtasticChat::store(int tile) {
       return stores_.data()[i].store;
   }
   Store *s = new Store();
+  s->tile = tile;
   stores_.push_back({tile, s});
   return s;
 }
@@ -1310,6 +1771,102 @@ Store *MeshtasticChat::store(int tile) {
 void MeshtasticChat::setup() {
   add_tile("inbox", [this]() { return new InboxTile(this); });
   add_card("chat", [this]() { return new ChatCard(this); }, true);
+}
+
+void MeshtasticChat::loop() {
+#ifdef MESHTASTIC_CHAT_SOUND
+  sounds_.loop();  // hands the speaker what it takes now, never waits
+#endif
+}
+
+void MeshtasticChat::before_update() {
+#ifdef MESHTASTIC_CHAT_SOUND
+  sounds_.stop();
+#endif
+}
+
+// The interface is up: the newest message of each chat from Home Assistant, so the list is there after a restart.
+void MeshtasticChat::on_ready() {
+  ready_ = true;
+  ask_history("");
+}
+
+void MeshtasticChat::ask_history(const char *key) {
+  if (!ready_)
+    return;
+  JsonDocument request;
+  request["ask"] = HISTORY_COMMAND;
+  JsonObject data = request["data"].to<JsonObject>();
+  if (key[0])
+    data["conversation"] = std::string(key);
+  const uint32_t re = tessera::send(this, request.as<JsonObjectConst>());
+  if (re == 0)
+    return;
+  Pending &slot = pending_[next_pending_++ % PENDING];
+  slot.re = re;
+  snprintf(slot.key, sizeof slot.key, "%s", key);
+}
+
+// The answer of script.mesh_history. Home Assistant may hand an action's response over as it is or wrapped
+// ({"response": {...}}); either way it is the object with "m".
+void MeshtasticChat::on_message(JsonObjectConst message) {
+  const uint32_t re = message["re"] | 0u;
+  bool ours = false;
+  for (Pending &slot : pending_) {
+    if (slot.re != 0 && slot.re == re) {
+      ours = true;
+      slot.re = 0;
+    }
+  }
+  if (!ours || !(message["ok"] | false))
+    return;
+  JsonObjectConst answer = message["result"];
+  if (answer["m"].isNull()) {
+    for (JsonPairConst pair : answer) {
+      JsonObjectConst inner = pair.value().as<JsonObjectConst>();
+      if (!inner.isNull() && !inner["m"].isNull()) {
+        answer = inner;
+        break;
+      }
+      if (!inner.isNull() && !inner["response"].isNull() && !inner["response"]["m"].isNull()) {
+        answer = inner["response"];
+        break;
+      }
+    }
+  }
+  if (answer["m"].isNull())
+    return;
+  for (size_t i = 0; i < stores_.size(); i++)
+    read_history(*stores_.data()[i].store, answer);
+}
+
+void MeshtasticChat::announce(Store &store, const Conversation &conversation, const Message &message) {
+#ifdef MESHTASTIC_CHAT_SOUND
+  if (sound_on_ == nullptr || sound_on_->state)
+    sounds_.play(chime_);
+#endif
+  if (conversation.key[0] != 'n' || !popup_wanted() || strcmp(store.viewing, conversation.key) == 0)
+    return;
+  const std::string title = name_of(this, store, conversation);
+  const std::string key = conversation.key;
+  const std::string text = message.text;
+  Store *where = &store;
+  tessera::show_popup(this, [this, where, key, title, text]() {
+    return new ReplyPopup(this, where, key.c_str(), title, text);
+  });
+}
+
+// Rows on the screen's own settings page.
+bool MeshtasticChat::settings(tessera::SettingsPage &page) {
+  if (popup_on_ != nullptr)
+    page.toggle(text("setting_popup"), [this] { return popup_on_->state; },
+                [this](bool on) { on ? popup_on_->turn_on() : popup_on_->turn_off(); });
+#ifdef MESHTASTIC_CHAT_SOUND
+  if (sound_on_ != nullptr)
+    page.toggle(text("setting_sound"), [this] { return sound_on_->state; },
+                [this](bool on) { on ? sound_on_->turn_on() : sound_on_->turn_off(); });
+#endif
+  return popup_on_ != nullptr || sound_on_ != nullptr;
 }
 
 }  // namespace meshtastic_chat

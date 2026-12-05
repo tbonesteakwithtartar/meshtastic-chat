@@ -1,1 +1,21 @@
+# What a screen gets when it takes this plugin: the plugin, and two settings kept on the screen and shown in Home
+# Assistant, on the screen's settings page and in the editor. The speaker comes from parts/sound.yaml.
+switch:
+  - platform: template
+    id: mesh_chat_popup_on
+    name: "Mesh chat popup"
+    icon: mdi:message-badge-outline
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+  - platform: template
+    id: mesh_chat_sound_on
+    name: "Mesh chat sound"
+    icon: mdi:bell-ring-outline
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+
 meshtastic_chat:
+  popup_on: mesh_chat_popup_on
+  sound_on: mesh_chat_sound_on
