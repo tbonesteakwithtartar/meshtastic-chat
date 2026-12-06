@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 - 2026-12-06
+- **The popup follows the screen's look**: Tessera's own card, light on a light look and dark on a dark one, with the
+  words in its ink, the quick replies outlined in blue and Open filled. No dark panels of its own any more, so it is
+  the plain rounded card again.
+
 ## 0.8.1 - 2026-12-06
 - **The popup on a sleeping screen**: a direct message that comes while the screen is dark wakes it first, and the
   popup shows a second later, once the screen has drawn its page again. Shown in the same moment as the wake, the

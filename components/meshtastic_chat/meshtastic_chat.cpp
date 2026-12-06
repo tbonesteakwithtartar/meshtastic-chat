@@ -1924,19 +1924,7 @@ class ReplyPopup : public tessera::Popup {
     const int title_h = tui::line_height(Font::TITLE);
     const int body_h = tui::line_height(Font::BODY);
     const int key_h = std::max(tui::mm(8), tui::line_height(Font::BODY_LARGE) + gap * 2);
-    const int rim = gap * 3;  // the panel reaches past the room, over the popup's own edge
     width_ = c.width;
-
-    // A dark, solid panel under everything: the instrument's ground, dark in both looks and never see-through, with
-    // the instrument's white words on it. One beside the close key in the top right (which stays the core's), and one
-    // under the message and the keys (sized at the end).
-    for (int i = 0; i < 2; i++) {
-      panels_[i] = tui::block(c.parent, theme::INSTRUMENT);
-      lv_obj_set_style_radius(panels_[i], gap * 2, 0);
-    }
-    lv_obj_set_pos(panels_[0], -rim, -rim);
-    lv_obj_set_size(panels_[0], std::max(c.key, c.width - c.corner) + rim, c.key + rim + gap);
-    paint_panels();
 
     // The first row: the avatar as large as the close key, and the name, on one line with the key.
     avatar_ = tui::block(c.parent, theme::MARK_BLUE);
@@ -1949,7 +1937,7 @@ class ReplyPopup : public tessera::Popup {
     lv_obj_set_width(letters_, c.key);
     lv_obj_set_style_text_align(letters_, LV_TEXT_ALIGN_CENTER, 0);
     tui::set_text(letters_, initials(title_text_, key_[0] == 'c'));
-    title_ = tui::label(c.parent, Font::TITLE, theme::INSTRUMENT_INK);
+    title_ = tui::label(c.parent, Font::TITLE, theme::INK);
     lv_obj_set_pos(title_, c.key + gap * 2, (c.key - title_h) / 2);
     lv_obj_set_width(title_, c.width - c.key - gap * 2 - c.corner);
     tui::set_text(title_, title_text_);
@@ -1960,7 +1948,7 @@ class ReplyPopup : public tessera::Popup {
     measure(body_text_, c.width - 4, w, lines, last);
     const int room = c.height - y - key_h - gap * 3;
     lines = std::max(1, std::min({lines, 4, room / std::max(1, body_h)}));
-    body_ = tui::text(c.parent, Font::BODY, theme::INSTRUMENT_INK);
+    body_ = tui::text(c.parent, Font::BODY, theme::INK);
     lv_obj_set_pos(body_, 0, y);
     lv_obj_set_size(body_, c.width, lines * body_h);
     tui::set_text(body_, body_text_);
@@ -1973,14 +1961,14 @@ class ReplyPopup : public tessera::Popup {
     const int kw = c.width / n;
     for (int i = 0; i < n; i++) {
       const bool open_key = i == QUICK;
-      lv_obj_t *chip = tui::block(c.parent, open_key ? theme::ACCENT : theme::INSTRUMENT);
+      lv_obj_t *chip = tui::block(c.parent, theme::ACCENT);
       lv_obj_set_pos(chip, i * kw, y);
       lv_obj_set_size(chip, kw - gap, key_h);
       round(chip);
       if (tessera::PLUGIN_API_MINOR >= 31)
         tui::takes_taps(chip);
       lv_obj_t *label = tui::label(c.parent, open_key ? Font::TITLE : Font::BODY_LARGE,
-                                   open_key ? theme::ON_ACCENT : theme::INSTRUMENT_INK);
+                                   open_key ? theme::ON_ACCENT : theme::ACCENT);
       lv_obj_set_pos(label, i * kw, y + (key_h - tui::line_height(open_key ? Font::TITLE : Font::BODY_LARGE)) / 2);
       lv_obj_set_width(label, kw - gap);
       lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -1989,13 +1977,11 @@ class ReplyPopup : public tessera::Popup {
       chip_labels_[i] = label;
     }
     kw_ = kw;
-    sent_ = tui::label(c.parent, Font::BODY_LARGE, theme::INSTRUMENT_MUTED);
+    sent_ = tui::label(c.parent, Font::BODY_LARGE, theme::MUTED);
     lv_obj_set_pos(sent_, 0, y + (key_h - tui::line_height(Font::BODY_LARGE)) / 2);
     lv_obj_set_width(sent_, c.width);
     lv_obj_set_style_text_align(sent_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_add_flag(sent_, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_pos(panels_[1], -rim, c.key + gap);
-    lv_obj_set_size(panels_[1], c.width + rim * 2, y + key_h - c.key - gap + rim);
     paint_panels();
   }
 
@@ -2038,25 +2024,21 @@ class ReplyPopup : public tessera::Popup {
   lv_obj_t *avatar_{nullptr}, *letters_{nullptr}, *title_{nullptr}, *body_{nullptr}, *sent_{nullptr};
   lv_obj_t *chips_[QUICK + 1]{};
   lv_obj_t *chip_labels_[QUICK + 1]{};
-  lv_obj_t *panels_[2]{};
 
-  // Every colour is an instrument's role or the accent: the same on a light, a dark and a see-through look.
+  // The popup's card is the screen's own, in its look: the words in its ink, the quick replies outlined in the accent
+  // as a phone's, Open filled. The avatar keeps its colour with white initials.
   void paint_panels() {
-    for (lv_obj_t *p : panels_) {
-      if (p != nullptr)
-        tint(p, theme::INSTRUMENT, LV_OPA_COVER);
-    }
     if (avatar_ == nullptr || chips_[QUICK] == nullptr)
       return;
     paint_avatar(avatar_, key_);
     tui::set_color(letters_, theme::INSTRUMENT_INK);
-    tui::set_color(title_, theme::INSTRUMENT_INK);
-    tui::set_color(body_, theme::INSTRUMENT_INK);
-    tui::set_color(sent_, theme::INSTRUMENT_MUTED);
+    tui::set_color(title_, theme::INK);
+    tui::set_color(body_, theme::INK);
+    tui::set_color(sent_, theme::MUTED);
     for (int i = 0; i < QUICK; i++) {
-      tint(chips_[i], theme::INSTRUMENT, LV_OPA_COVER);
-      edge(chips_[i], std::max(1, tui::px(1)), LV_OPA_COVER, LV_BORDER_SIDE_FULL, theme::INSTRUMENT_LINE);
-      tui::set_color(chip_labels_[i], theme::INSTRUMENT_INK);
+      bare(chips_[i]);
+      edge(chips_[i], std::max(1, tui::px(1)), shade::LINE);
+      tui::set_color(chip_labels_[i], theme::ACCENT);
     }
     tint(chips_[QUICK], theme::ACCENT, LV_OPA_COVER);
     tui::set_color(chip_labels_[QUICK], theme::ON_ACCENT);
