@@ -480,9 +480,9 @@ static bool send_text(const char *key, const char *text) {
 
 // How wide and how many lines a text takes in Font::BODY when it wraps at `limit` pixels, as a label wraps it:
 // at spaces, and a word longer than a line over several. `last` is the width of its last line.
-static void measure(const char *text, int limit, int &width, int &lines, int &last) {
+static void measure(const char *text, int limit, int &width, int &lines, int &last, Font font = Font::BODY) {
   const std::string s = text;
-  const int space = tui::text_width(" ", Font::BODY);
+  const int space = tui::text_width(" ", font);
   width = 0;
   lines = 1;
   int cur = 0;
@@ -492,7 +492,7 @@ static void measure(const char *text, int limit, int &width, int &lines, int &la
     if (j == std::string::npos)
       j = s.size();
     if (j > i) {
-      int ww = tui::text_width(s.substr(i, j - i), Font::BODY);
+      int ww = tui::text_width(s.substr(i, j - i), font);
       if (cur > 0 && cur + space + ww <= limit) {
         cur += space + ww;
       } else {
@@ -820,7 +820,6 @@ class ChatView {
   static constexpr uint8_t CHATS = CHAT | KEYBOARD;
   static constexpr uint8_t KEYS = KEYBOARD | NAMING;
   static constexpr uint8_t EVERY = LISTS | CHATS | NAMING;
-  static constexpr int TAIL_STEPS = 6;     // a bubble's pointed tail, in thin strips beside it
   static constexpr int NICK_LENGTH = 12;
 
   enum Action : uint8_t {
@@ -871,9 +870,8 @@ class ChatView {
     int avatar_part, del_part;
   };
   struct Bubble {
-    lv_obj_t *tail[TAIL_STEPS];
     lv_obj_t *block, *text, *name, *stamp, *react, *react_label;
-    int tail_part[TAIL_STEPS], part;
+    int part;
   };
   // Both have 26 characters, so the same keys serve both.
   static constexpr const char *LETTERS = "qwertyuiopasdfghjklzxcvbnm";
@@ -1034,7 +1032,8 @@ class ChatView {
   // hairline under the row from the name on. On the compact look (the small screens) a row is one line.
   void build_rows() {
     const int title_h = tui::line_height(Font::TITLE);
-    const int wanted = compact_ ? std::max(tui::mm(7), title_h + gap_ * 2)
+    // Always two lines: the name, and under it the last message or the node's battery, signal and when last heard.
+    const int wanted = compact_ ? std::max(tui::mm(9), title_h + body_h_ + gap_ * 2)
                                 : std::max(tui::mm(10), title_h + body_h_ + gap_ * 3);
     const int room = height_ - top_ - bar_h_ - gap_;
     rows_ = std::max(1, std::min(MAX_ROWS, room / wanted));
@@ -1047,7 +1046,7 @@ class ChatView {
     const int time_w = tui::text_width("Wed 30 Sep >", Font::BODY);
     for (int i = 0; i < rows_; i++) {
       const int y = top_ + i * row_h;
-      const int title_y = compact_ ? y + (row_h - title_h) / 2 : y + (row_h - title_h - body_h_) / 2;
+      const int title_y = y + (row_h - title_h - body_h_) / 2;
       Row &r = rows_of_[i];
       r.block = add_block(LISTS, 0, y, width_, row_h, PLAIN, true);
       lv_obj_set_style_radius(r.block, 0, 0);
@@ -1059,7 +1058,7 @@ class ChatView {
       r.letters = add_line(LISTS, Font::TITLE, theme::INSTRUMENT_INK, margin, y + (row_h - title_h) / 2, av);
       lv_obj_set_style_text_align(r.letters, LV_TEXT_ALIGN_CENTER, 0);
       r.title = add_line(LISTS, Font::TITLE, theme::INK, text_x, title_y,
-                         width_ - text_x - pad_ - (compact_ ? 0 : time_w));
+                         width_ - text_x - pad_ - time_w);
       r.time = add_line(LISTS, Font::BODY, theme::MUTED, width_ - pad_ - time_w, title_y + (title_h - body_h_) / 2,
                         time_w);
       lv_obj_set_style_text_align(r.time, LV_TEXT_ALIGN_RIGHT, 0);
@@ -1105,14 +1104,8 @@ class ChatView {
     lv_obj_set_style_text_align(chat_hint_, LV_TEXT_ALIGN_CENTER, 0);
     sent_label_ = add_line(CHATS, Font::BODY, theme::MUTED, 0, 0, width_);
     lv_obj_set_style_text_align(sent_label_, LV_TEXT_ALIGN_RIGHT, 0);
-    tail_ = std::max(7, gap_ * 2);
     for (int i = 0; i < HISTORY; i++) {
       Bubble &b = bubbles_[i];
-      for (int k = 0; k < TAIL_STEPS; k++) {  // the tail: strips that narrow to a point, beside the bubble
-        b.tail[k] = add_block(CHATS, 0, 0, 1, 1, GREY, false);
-        lv_obj_set_style_radius(b.tail[k], 0, 0);
-        b.tail_part[k] = static_cast<int>(parts_.size()) - 1;
-      }
       b.block = add_block(CHATS, 0, 0, 1, 1, GREY, false);
       b.part = static_cast<int>(parts_.size()) - 1;
       b.text = add_text(CHATS, theme::INK, 0, 0, 1, 1);
@@ -1388,8 +1381,8 @@ class ChatView {
       for (lv_obj_t *o : {row.block, row.avatar, row.letters, row.title, row.line})
         show_part(o, shown);
       const bool del = shown && editing_;  // Delete on the chats, Nickname on the nodes
-      show_part(row.sub, shown && !compact_);
-      show_part(row.time, shown && !compact_ && !del);
+      show_part(row.sub, shown);
+      show_part(row.time, shown && !del);
       show_part(row.del, del);
       show_part(row.del_label, del);
       lv_obj_set_width(row.sub, width_ - sub_x_ - pad_ - (del ? del_w_ + pad_ : 0));  // stops short of Delete
@@ -1504,10 +1497,10 @@ class ChatView {
 
   // Newest at the bottom, older ones above as far as they fit, as a phone's messages app lays them out: yours on
   // the right in blue, the others on the left in grey; messages of one sender in a row stand close together and only
-  // the last of them has a tail; in a channel the sender's name stands small over the first; after a pause of a
+  // they are rounded rectangles; in a channel the sender's name stands small over the first; after a pause of a
   // quarter of an hour the time stands over the message, in the middle; "Sent" under your newest.
   void lay_bubbles(const Conversation &c, int bottom, int top) {
-    const int side = gap_ + tail_;  // room for the tails at the edges
+    const int side = gap_ * 2;
     const int max_w = (width_ - side * 2) * 3 / 4;
     const int inner = max_w - pad_ * 4;
     const bool names = c.key[0] == 'c';
@@ -1528,9 +1521,7 @@ class ChatView {
     }
     for (int i = c.count - 1; i >= 0 && used < HISTORY; i--) {
       const Message &m = c.history[i];
-      const Message *newer = i + 1 < c.count ? &c.history[i + 1] : nullptr;
       const Message *older = i > 0 ? &c.history[i - 1] : nullptr;
-      const bool tail = newer == nullptr || !same_side(m, *newer);
       const bool first = older == nullptr || !same_side(m, *older);
       const bool name = names && !m.mine && first;
       const bool pause = m.at != 0 && (older == nullptr || older->at == 0 || m.at > older->at + 15 * 60);
@@ -1557,14 +1548,9 @@ class ChatView {
       Bubble &b = bubbles_[used++];
       const Paint paint = m.mine ? BLUE : GREY;
       repaint(b.part, paint);
-      for (int k = 0; k < TAIL_STEPS; k++)
-        repaint(b.tail_part[k], paint);
       lv_obj_set_pos(b.block, x, y);
       lv_obj_set_size(b.block, w, h);
-      const int radius = std::min(h / 2, body_h_);  // round as a pill for one line
-      lv_obj_set_style_radius(b.block, radius, 0);
-      if (tail)
-        lay_tail(b, m.mine, x, y, w, h, radius);
+      lv_obj_set_style_radius(b.block, std::min(h / 2, gap_ * 2), 0);  // a rounded rectangle
       const int text_h = std::max(body_h_, h - pad_ * 2);
       lv_obj_set_pos(b.text, x + pad_ * 2, y + pad_);
       lv_obj_set_size(b.text, w - pad_ * 4, text_h);
@@ -1572,10 +1558,6 @@ class ChatView {
       tui::set_color(b.text, m.mine ? theme::ON_ACCENT : theme::INK);
       show_part(b.block, true);
       show_part(b.text, true);
-      if (!tail) {
-        for (lv_obj_t *o : b.tail)
-          show_part(o, false);
-      }
       show_part(b.react, reacted);
       show_part(b.react_label, reacted);
       if (reacted) {
@@ -1608,34 +1590,9 @@ class ChatView {
     if (used == 0)
       show_part(sent_label_, false);  // never a delivery without its bubble
     for (int i = used; i < HISTORY; i++) {
-      for (lv_obj_t *o : bubbles_[i].tail)
-        show_part(o, false);
       for (lv_obj_t *o : {bubbles_[i].block, bubbles_[i].text, bubbles_[i].name, bubbles_[i].stamp,
                           bubbles_[i].react, bubbles_[i].react_label})
         show_part(o, false);
-    }
-  }
-
-  // A speech bubble's tail: a point at the bubble's bottom outer corner, as wide as `tail_` at the bottom and
-  // narrowing upward into the bubble's side, filling the rounded corner it grows from. Thin strips side by side with
-  // the bubble, never over it, so a see-through bubble is as see-through under its tail.
-  void lay_tail(Bubble &b, bool mine, int x, int y, int w, int h, int radius) {
-    const int high = std::max(1, std::min(radius, h));
-    for (int k = 0; k < TAIL_STEPS; k++) {
-      const int top = y + h - high + high * k / TAIL_STEPS;
-      const int bottom = y + h - high + high * (k + 1) / TAIL_STEPS;
-      show_part(b.tail[k], bottom > top);
-      if (bottom <= top)
-        continue;
-      // How far the bubble's rounded corner stands in from its side at the middle of this strip.
-      const float d = (y + h) - (top + bottom) / 2.0f;  // up from the bubble's bottom
-      const float r = static_cast<float>(radius);
-      const float in = d >= r ? 0.0f : r - sqrtf(std::max(0.0f, r * r - (r - d) * (r - d)));
-      const int inset = static_cast<int>(in + 0.5f);
-      const int out = std::max(1, tail_ * (k + 1) / TAIL_STEPS);  // widest at the bottom: the point
-      const int sx = mine ? x + w - inset : x - out;
-      lv_obj_set_pos(b.tail[k], sx, top);
-      lv_obj_set_size(b.tail[k], inset + out, bottom - top);
     }
   }
 
@@ -1672,7 +1629,7 @@ class ChatView {
   MeshtasticChat *plugin_;
   Store *store_{nullptr};
   lv_obj_t *parent_{nullptr};
-  int width_{0}, height_{0}, gap_{0}, pad_{0}, edge_{1}, body_h_{0}, key_line_{0}, tail_{8}, avatar_{0};
+  int width_{0}, height_{0}, gap_{0}, pad_{0}, edge_{1}, body_h_{0}, key_line_{0}, avatar_{0};
   int tab_h_{0}, top_{0}, bar_h_{0}, rows_{1}, chat_bottom_{0}, keyboard_bottom_{0}, draft_w_{0};
   int current_{-1}, list_page_{0}, node_page_{0}, feedback_ticks_{0}, laid_{-1};
   View view_{LIST};
@@ -1922,7 +1879,6 @@ class ReplyPopup : public tessera::Popup {
   void open(const tessera::PopupContext &c) override {
     const int gap = tui::mm(1);
     const int title_h = tui::line_height(Font::TITLE);
-    const int body_h = tui::line_height(Font::BODY);
     const int key_h = std::max(tui::mm(8), tui::line_height(Font::BODY_LARGE) + gap * 2);
     width_ = c.width;
     room_ = c.parent;
@@ -1944,17 +1900,25 @@ class ReplyPopup : public tessera::Popup {
     lv_obj_set_width(title_, c.width - c.key - gap * 2 - c.corner);
     tui::set_text(title_, title_text_);
 
-    // The message: its first lines, as many as the glass leaves room for.
+    // The message in their grey bubble, in large letters: its first lines, as many as the glass leaves room for.
     int y = c.key + gap * 2;
+    const int pad = gap * 2;
+    const int line_h = tui::line_height(Font::BODY_LARGE);
+    const int inner = c.width - pad * 2;
     int lines = 1, w = 0, last = 0;
-    measure(body_text_, c.width - 4, w, lines, last);
-    const int room = c.height - y - key_h - gap * 3;
-    lines = std::max(1, std::min({lines, 4, room / std::max(1, body_h)}));
-    body_ = tui::text(c.parent, Font::BODY, theme::INK);
-    lv_obj_set_pos(body_, 0, y);
-    lv_obj_set_size(body_, c.width, lines * body_h);
+    measure(body_text_, inner - 4, w, lines, last, Font::BODY_LARGE);
+    const int room = c.height - y - key_h - gap * 3 - pad * 2;
+    lines = std::max(1, std::min({lines, 4, room / std::max(1, line_h)}));
+    const int bubble_w = std::min(c.width, std::max(w + 4, line_h) + pad * 2);
+    bubble_ = tui::block(c.parent, theme::INK);
+    lv_obj_set_pos(bubble_, 0, y);
+    lv_obj_set_size(bubble_, bubble_w, lines * line_h + pad * 2);
+    lv_obj_set_style_radius(bubble_, std::min(gap * 2, (lines * line_h + pad * 2) / 2), 0);
+    body_ = tui::text(c.parent, Font::BODY_LARGE, theme::INK);
+    lv_obj_set_pos(body_, pad, y + pad);
+    lv_obj_set_size(body_, bubble_w - pad * 2, lines * line_h);
     tui::set_text(body_, body_text_);
-    y += lines * body_h + gap * 2;
+    y += lines * line_h + pad * 2 + gap * 2;
 
     // The quick replies, outlined, and Open in the accent; "Sent" takes their place after a tap.
     keys_y_ = y;
@@ -2037,6 +2001,7 @@ class ReplyPopup : public tessera::Popup {
   int width_{0}, keys_y_{0}, key_h_{0}, kw_{0}, closing_{0}, redraws_{0};
   lv_obj_t *room_{nullptr};
   lv_obj_t *avatar_{nullptr}, *letters_{nullptr}, *title_{nullptr}, *body_{nullptr}, *sent_{nullptr};
+  lv_obj_t *bubble_{nullptr};
   lv_obj_t *chips_[QUICK + 1]{};
   lv_obj_t *chip_labels_[QUICK + 1]{};
 
@@ -2046,6 +2011,7 @@ class ReplyPopup : public tessera::Popup {
     if (avatar_ == nullptr || chips_[QUICK] == nullptr)
       return;
     paint_avatar(avatar_, key_);
+    tint(bubble_, theme::INK, shade::BUBBLE);
     tui::set_color(letters_, theme::INSTRUMENT_INK);
     tui::set_color(title_, theme::INK);
     tui::set_color(body_, theme::INK);

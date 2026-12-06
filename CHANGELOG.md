@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4 - 2026-12-06
+- **The popup's message** stands in a grey bubble, in larger letters.
+- **Bubbles** are rounded rectangles again, without the pointed tail.
+- **Last heard on a small screen**: the Nodes list on a 4-inch screen now shows each node's battery, signal, hops
+  and when it was last heard under its name, as on a large one (a row was one line there, which hid it).
+
 ## 0.8.3 - 2026-12-06
 - **The popup drawn whole on every page**: during its first second the popup has the screen draw it, and the dim
   around it, once more. On a Guition 4848S040 a popup over a quiet page (nothing on it changing) stayed a pale,
