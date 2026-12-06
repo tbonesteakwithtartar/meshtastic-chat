@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3 - 2026-12-06
+- **The popup drawn whole on every page**: during its first second the popup has the screen draw it, and the dim
+  around it, once more. On a Guition 4848S040 a popup over a quiet page (nothing on it changing) stayed a pale,
+  see-through card without its words; over the inbox page, which changes with the new message, it was fine.
+
 ## 0.8.2 - 2026-12-06
 - **The popup follows the screen's look**: Tessera's own card, light on a light look and dark on a dark one, with the
   words in its ink, the quick replies outlined in blue and Open filled. No dark panels of its own any more, so it is

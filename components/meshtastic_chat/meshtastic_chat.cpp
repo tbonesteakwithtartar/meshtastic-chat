@@ -1925,6 +1925,8 @@ class ReplyPopup : public tessera::Popup {
     const int body_h = tui::line_height(Font::BODY);
     const int key_h = std::max(tui::mm(8), tui::line_height(Font::BODY_LARGE) + gap * 2);
     width_ = c.width;
+    room_ = c.parent;
+    redraws_ = 4;
 
     // The first row: the avatar as large as the close key, and the name, on one line with the key.
     avatar_ = tui::block(c.parent, theme::MARK_BLUE);
@@ -1990,6 +1992,18 @@ class ReplyPopup : public tessera::Popup {
       tessera::close_popup(plugin_);
   }
 
+  // The popup drawn whole, also on a screen that showed it only in part: the first second, four times, LVGL draws the
+  // popup and the dim around it again, as an ordinary change under it does. On a Guition 4848S040 (firmware 0.72) a popup
+  // over a quiet page stayed a pale, see-through card without its words until something under it changed.
+  void on_interval(uint32_t) override {
+    if (redraws_ <= 0 || room_ == nullptr)
+      return;
+    redraws_--;
+    lv_obj_t *card = lv_obj_get_parent(room_);
+    lv_obj_t *over = card != nullptr ? lv_obj_get_parent(card) : nullptr;
+    lv_obj_invalidate(over != nullptr ? over : room_);
+  }
+
   void on_theme() override { paint_panels(); }
 
   void on_tap() override {
@@ -2020,7 +2034,8 @@ class ReplyPopup : public tessera::Popup {
   char key_[12]{};
   char title_text_[40]{};
   char body_text_[240]{};
-  int width_{0}, keys_y_{0}, key_h_{0}, kw_{0}, closing_{0};
+  int width_{0}, keys_y_{0}, key_h_{0}, kw_{0}, closing_{0}, redraws_{0};
+  lv_obj_t *room_{nullptr};
   lv_obj_t *avatar_{nullptr}, *letters_{nullptr}, *title_{nullptr}, *body_{nullptr}, *sent_{nullptr};
   lv_obj_t *chips_[QUICK + 1]{};
   lv_obj_t *chip_labels_[QUICK + 1]{};
