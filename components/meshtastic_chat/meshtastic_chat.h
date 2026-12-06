@@ -1,5 +1,6 @@
 #pragma once
 #include "esphome/core/component.h"
+#include "esphome/core/hal.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/smart_display/plugin_api.h"
 #ifdef MESHTASTIC_CHAT_SOUND
@@ -86,6 +87,8 @@ class MeshtasticChat : public Component, public tessera::Plugin {
   void on_message(JsonObjectConst message) override;
   bool settings(tessera::SettingsPage &page) override;
   void before_update() override;
+  void on_standby(bool dark) override;
+  void on_interval(uint32_t now_ms) override;
 
   void set_popup_on(switch_::Switch *s) { popup_on_ = s; }
   void set_sound_on(switch_::Switch *s) { sound_on_ = s; }
@@ -118,6 +121,16 @@ class MeshtasticChat : public Component, public tessera::Plugin {
   Pending pending_[PENDING]{};
   uint32_t next_pending_{0};
   bool ready_{false};
+  // A direct message that came while the screen was dark: the screen wakes first, and the popup shows once it is lit
+  // and has drawn its page again. Shown in the same pass as the wake, the wake's redraw washed the popup out.
+  bool dark_{false};
+  bool popup_waiting_{false};
+  uint32_t woke_at_{0}, waiting_since_{0};
+  Store *waiting_store_{nullptr};
+  char waiting_key_[12]{};
+  char waiting_title_[48]{};
+  char waiting_text_[240]{};
+  void show_reply_popup(Store *store, const char *key, const std::string &title, const std::string &text);
 #ifdef MESHTASTIC_CHAT_SOUND
   tessera::SoundPlayer sounds_;
   tessera::Sound chime_;

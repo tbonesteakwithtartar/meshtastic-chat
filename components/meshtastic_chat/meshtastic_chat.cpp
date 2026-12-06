@@ -2185,12 +2185,42 @@ void MeshtasticChat::announce(Store &store, const Conversation &conversation, co
   if (conversation.key[0] != 'n' || !popup_wanted() || strcmp(store.viewing, conversation.key) == 0)
     return;
   const std::string title = name_of(this, store, conversation);
-  const std::string key = conversation.key;
-  const std::string text = message.text;
-  Store *where = &store;
-  tessera::show_popup(this, [this, where, key, title, text]() {
-    return new ReplyPopup(this, where, key.c_str(), title, text);
+  if (dark_) {  // wake first; on_interval shows it once the screen is lit
+    waiting_store_ = &store;
+    snprintf(waiting_key_, sizeof waiting_key_, "%s", conversation.key);
+    copy(waiting_title_, title);
+    copy(waiting_text_, std::string(message.text));
+    waiting_since_ = esphome::millis();
+    popup_waiting_ = true;
+    tessera::wake(this);
+    return;
+  }
+  show_reply_popup(&store, conversation.key, title, message.text);
+}
+
+void MeshtasticChat::show_reply_popup(Store *store, const char *key_text, const std::string &title,
+                                      const std::string &text) {
+  popup_waiting_ = false;
+  const std::string key = key_text;
+  tessera::show_popup(this, [this, store, key, title, text]() {
+    return new ReplyPopup(this, store, key.c_str(), title, text);
   });
+}
+
+void MeshtasticChat::on_standby(bool dark) {
+  dark_ = dark;
+  if (!dark)
+    woke_at_ = esphome::millis();
+}
+
+// The popup that waited for the screen to wake: a second after it lit (its page drawn again by then), or after six
+// seconds whatever happened (show_popup lights the screen itself).
+void MeshtasticChat::on_interval(uint32_t now_ms) {
+  if (!popup_waiting_)
+    return;
+  const bool lit = !dark_ && now_ms - woke_at_ >= 1000;
+  if (lit || now_ms - waiting_since_ >= 6000)
+    show_reply_popup(waiting_store_, waiting_key_, waiting_title_, waiting_text_);
 }
 
 // Rows on the screen's own settings page.

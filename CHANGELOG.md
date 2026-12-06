@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 - 2026-12-06
+- **The popup on a sleeping screen**: a direct message that comes while the screen is dark wakes it first, and the
+  popup shows a second later, once the screen has drawn its page again. Shown in the same moment as the wake, the
+  wake's redraw washed the popup out (a pale, see-through card without words).
+
 ## 0.8.0 - 2026-12-05
 - **The page is the inbox**: the Mesh inbox tile, made as large as the page (or 4x4), is the inbox itself, with the
   Chats and Nodes tabs and Edit. A chat opens on the card with its keyboard; Back goes straight back to the page.
