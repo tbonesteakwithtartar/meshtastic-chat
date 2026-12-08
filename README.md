@@ -2,7 +2,7 @@
 
 Chat on your Meshtastic mesh from a Tessera screen, the way you chat on a phone.
 
-![The card, the popup and the keyboard](preview.png)
+![The inbox, the nodes with their status, a chat and the popup](preview.png)
 
 - **The tile** made as large as the page is the inbox itself: Chats and Nodes, Edit. Tap a chat and it opens with
   its keyboard; Back goes back to the page. A smaller tile shows the newest chat with a badge of what is unread.
@@ -11,16 +11,18 @@ Chat on your Meshtastic mesh from a Tessera screen, the way you chat on a phone.
 - **Nodes**: every channel of your gateway and every node the gateway hears, by its own name, with when it was last
   heard, its signal (SNR), hops and battery. Tap one to start a chat. **Edit**, **Nickname** gives a node a name of
   your own, shown beside its own name.
-- **A chat**: bubbles as in iMessage, yours on the right in blue. Reactions from the Meshtastic app show as a badge on
+- **A chat**: rounded bubbles as in iMessage, yours on the right in blue. Reactions from the Meshtastic app show as a badge on
   the message, and your newest message says **Delivered**, **Sent** or **Not delivered**. Three quick replies and Type.
 - **The keyboard** lies along the bottom of the glass, with Shift (and a capital by itself at the start of a
   sentence), numbers and a second page of symbols, and a round send key.
-- **A popup** for a direct message: who sent it, what, and the quick replies to answer from, or Open to go to the chat.
+- **A popup** for a direct message: who sent it, the message in a bubble, and the quick replies to answer from, or
+  Open to go to the chat. A sleeping screen wakes for it.
 - **A chime** for a message that comes in, on a screen with a speaker.
 - **History after a restart**: Home Assistant keeps the last 48 messages and gives them back to the screen.
+- **Every look**: light, dark and see-through, on large screens and on the 4-inch square ones.
 
-**Status:** checked with Tessera's own plugin check (`tools/check.py`) and against stand-ins of its API; the screen
-side runs on plugin API 0.29 (the current Tessera release) and newer.
+**Status:** beta. In daily use on a Guition ESP32-S3-4848S040 (Tessera firmware 0.72, plugin API 0.31); passes
+Tessera's own plugin check and builds against plugin API 0.29 and newer.
 
 ```
 tessera-plugin.yaml  plugin.yaml  parts/sound.yaml     the plugin: Tessera reads it from this repository
@@ -69,15 +71,21 @@ From the Terminal & SSH app:
 `/homeassistant/meshtastic_chat_config.yaml`, beside `configuration.yaml` (**not** in `packages/`):
 
 ```yaml
-gateway: 3567719340          # your gateway's node number
+gateway: 111111111           # your gateway's node number (step 1)
 pace: 2                      # seconds between two things reaching the screen
 channels:                    # optional: a name of your own, and on top of the Nodes list
   - { channel: 0, name: Primary }
-nodes:                       # optional: a name of your own, and on top of the Nodes list
-  - { id: 3567720092, name: My phone }
+nodes: []                    # optional: nodes to keep on top of the Nodes list
 ```
 
-Channels and nodes are found by themselves; list them only to name them or keep them on top.
+Or download the example and edit it:
+
+    wget -O /homeassistant/meshtastic_chat_config.yaml https://raw.githubusercontent.com/tbonesteakwithtartar/meshtastic-chat/main/homeassistant/meshtastic_chat_config.example.yaml
+    nano /homeassistant/meshtastic_chat_config.yaml
+
+Channels and nodes are found by themselves, and a node always shows by its own name. A name under `nodes:` is used
+only for a node the integration does not know by name; to call a node something of your own, give it a nickname on
+the screen (Nodes, Edit, Nickname).
 
 ### 4. The package
 
@@ -96,12 +104,12 @@ Channels and nodes are found by themselves; list them only to name them or keep 
 ### 6. The plugin on the screen
 
 1. Tessera, Plugins: add a plugin by its link, `https://github.com/tbonesteakwithtartar/meshtastic-chat`.
-2. Add it to your screen and Install (a build of several minutes). On a screen with a speaker the part "Chime on the
-   speaker" is on by itself.
+2. Add it to your screen and Install (a build of several minutes). On a screen with a speaker, tick "Chime on the
+   speaker" under When building for the chime. If the build stops at "Failed to upload" (Wi-Fi), just try again.
 3. ESPHome integration, your screen, Configure: **Allow the device to perform Home Assistant actions**.
-4. Place the **Mesh inbox** tile, as large as the page for the inbox itself (2x2 to 4x4 for a smaller one); in its
-   options choose `sensor.mesh_inbox` and
-   `sensor.mesh_directory`, and your quick replies.
+4. Place the **Mesh inbox** tile on a page of its own, as large as the page: that page is your inbox. (A smaller
+   tile, 2x2 to 4x4, shows the newest chat and opens the inbox on a card.) In its options choose `sensor.mesh_inbox`
+   and `sensor.mesh_directory`, and your quick replies.
 
 The settings **Mesh chat popup** and **Mesh chat sound** are on the screen's settings page, in the editor (the
 plugin's details on the screen's Plugins tab) and in Home Assistant, and change at once.
@@ -113,22 +121,16 @@ plugin's details on the screen's Plugins tab) and in Home Assistant, and change 
 - **Last heard, SNR and hops** come for every node from the packets the gateway hears (sensor.mesh_seen), from when
   the package is in; **battery** from a node's telemetry, which most nodes send every half hour or so.
 
-## Update to 0.8
+## Updating
 
-1. Download the new package over the old one (step 4), then `ha core check` and `ha core restart`.
-2. In Tessera, update the plugin (or Build again) to 0.8.0.
-3. In the editor, make the Mesh inbox tile as large as the page.
-4. A node listed under `nodes:` in your config file now shows by its own name; take out a name there that is wrong,
-   and give the node a nickname on the screen instead.
+1. Download the package again over the old one (step 4), then `ha core check` and `ha core restart`. The CHANGELOG
+   says when a version needs this.
+2. In Tessera, **Update** the plugin on each screen (or **Build again**): a screen stays on the version it was built
+   with until then.
 
-## Update from 0.6
-
-0.7 keeps your gateway and names in their own file, so make that first:
-
-1. Write `/homeassistant/meshtastic_chat_config.yaml` (step 3) with the gateway, channels and nodes you had in the
-   `mesh:` block of the old package.
-2. Download the new package over the old one (step 4), `ha core check`, `ha core restart`.
-3. In Tessera, update the plugin (or Build again) to 0.7.0. The tile's options stay as they are.
+From 0.7 or older: a node listed under `nodes:` in your config file now shows by its own name; take out a name there
+that is wrong and give the node a nickname on the screen instead. From 0.6: write the settings file (step 3) with the
+gateway, channels and nodes of the old package's `mesh:` block first.
 
 ## If something does not work
 
@@ -140,7 +142,8 @@ plugin's details on the screen's Plugins tab) and in Home Assistant, and change 
 | Send does nothing | "Allow the device to perform Home Assistant actions"; Scripts, Mesh send, Traces. |
 | Always "Sent", never "Delivered" | Mesh Chat on in the integration's options; a channel message is never "Delivered" (no one recipient answers). |
 | No history after a restart | Developer tools, Actions: `script.mesh_history` answers? The screen's log shows the question. |
-| The build fails | Send the last lines of the build log. |
+| Nodes show no battery | A node's battery comes with its telemetry, about every half hour. |
+| The build fails | "Failed to upload": Wi-Fi, try again. Otherwise open an issue with the last lines of the build log. |
 
 ## Limits
 
@@ -151,8 +154,6 @@ plugin's details on the screen's Plugins tab) and in Home Assistant, and change 
 - A reaction to one of *your* messages lands on your newest message of that chat: the integration does not say the
   id of a message sent with a delivery report.
 - Reactions and emoji show where the screen's font has them; otherwise a reaction shows as "+1".
-- The popup and the chime come when the tile hears of the message, which is while the tile's page is on the glass,
-  or when you come back to it: put the tile on the page you look at most.
 - `sensor.mesh_log` holds up to 48 messages in one attribute (about 12 KB), which the recorder writes at every
   message, and `sensor.mesh_seen` changes whenever a node is heard (at most every 2 minutes per node). To keep both
   out of the database, add to `configuration.yaml`:
