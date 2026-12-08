@@ -25,6 +25,7 @@ Chat on your Meshtastic mesh from a Tessera screen, the way you chat on a phone.
 Tessera's own plugin check and builds against plugin API 0.29 and newer.
 
 ```
+install.sh                                            sets up Home Assistant in one go
 tessera-plugin.yaml  plugin.yaml  parts/sound.yaml     the plugin: Tessera reads it from this repository
 translations/en.json
 components/meshtastic_chat/                           __init__.py, meshtastic_chat.cpp/.h, sounds/chime.wav
@@ -46,6 +47,17 @@ screen --tap Send--> script.mesh_send --> meshtastic.send_text (with ack) --> ga
 ## Set up
 
 You need the Meshtastic integration (github.com/meshtastic/home-assistant) with your gateway node, and Tessera.
+
+### Quick setup: one command
+
+In Home Assistant's **Terminal & SSH** app, paste:
+
+    wget -qO /tmp/mesh_install.sh https://raw.githubusercontent.com/tbonesteakwithtartar/meshtastic-chat/main/install.sh && bash /tmp/mesh_install.sh
+
+It switches on packages (with a backup of `configuration.yaml`), downloads the package, writes your settings file
+with your gateway's node number (found by itself, or it asks), checks the configuration and restarts Home Assistant.
+If the check fails it puts everything back. Run it again at any time to update the package; your settings stay.
+Then go on with step 6 below. Steps 1 to 5 are the same by hand.
 
 ### 1. Find your gateway's node number
 
@@ -123,8 +135,8 @@ plugin's details on the screen's Plugins tab) and in Home Assistant, and change 
 
 ## Updating
 
-1. Download the package again over the old one (step 4), then `ha core check` and `ha core restart`. The CHANGELOG
-   says when a version needs this.
+1. Run the setup command again (or download the package over the old one, step 4, then `ha core check` and
+   `ha core restart`). The CHANGELOG says when a version needs this.
 2. In Tessera, **Update** the plugin on each screen (or **Build again**): a screen stays on the version it was built
    with until then.
 
