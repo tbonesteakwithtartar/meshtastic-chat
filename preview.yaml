@@ -1,0 +1,53 @@
+# What tools/preview.py (the bench) shows: the inbox page, the newest chat on a small tile, the chat card and the
+# popup's data, from Home Assistant's sensors and the history script as the package gives them. No secrets here.
+tiles:
+  - tile: inbox
+    name: Mesh
+    sizes: [full]
+    options: { messages: sensor.mesh_inbox, nodes: sensor.mesh_directory, q1: OK, q2: On my way, q3: Call me }
+    then: [[0.5, 0.3]]
+  - tile: inbox
+    name: Mesh
+    sizes: [2x2]
+    options: { messages: sensor.mesh_inbox, nodes: sensor.mesh_directory, q1: OK, q2: On my way, q3: Call me }
+
+states:
+  sensor.mesh_inbox:
+    state: "1765224000.123"
+    attributes:
+      kind: msg
+      key: n1127916320
+      sender: Harbour master
+      id: 7001
+      ref: 0
+      status: ""
+      p1: Small craft warning from 18:00, wind south west 6 to 7
+      p2: ""
+      p3: ""
+      p4: ""
+      p5: ""
+  sensor.mesh_directory:
+    state: "5"
+    attributes:
+      entries:
+        - "c0|Primary"
+        - "c1|Family"
+        - "n1127916320|Harbour master"
+        - "n3567720092|Anna|Boat"
+        - "n2000000001|Base station"
+      status:
+        - "n1127916320|87|6.2|1|{epoch-10m}"
+        - "n3567720092|64|5.5|0|{epoch-1m}"
+        - "n2000000001|100|9.0|0|{epoch-3m}"
+
+commands:
+  "call_service:script.mesh_history":
+    c: ""
+    m:
+      - { k: n3567720092, s: Anna, p1: "Are you near the harbour?", t: "{epoch-2m}" }
+      - { k: c1, s: Tom, p1: "Dinner at seven?", t: "{epoch-20m}" }
+      - { k: n1127916320, s: Harbour master, p1: "Wind is picking up", t: "{epoch-1h}" }
+      - { k: c0, s: "", p1: "Anyone on the water today?", t: "{epoch-3h}" }
+
+cards:
+  - { card: chat }
