@@ -68,6 +68,21 @@ render() {
   fi
 }
 
+# The gateways of the Meshtastic integration, from Home Assistant's own list of integrations.
+gateways_from_storage() {
+  local entries="$CONFIG_DIR/.storage/core.config_entries"
+  [ -r "$entries" ] || return 0
+  if command -v jq >/dev/null 2>&1; then
+    jq -r '.data.entries[] | select(.domain == "meshtastic") | .unique_id // empty' "$entries" 2>/dev/null |
+      grep -E '^[0-9]+$' | sort -u | tr '\n' ' '
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import json,sys
+for e in json.load(open(sys.argv[1]))["data"]["entries"]:
+    u = str(e.get("unique_id") or "")
+    if e.get("domain") == "meshtastic" and u.isdigit(): print(u)' "$entries" 2>/dev/null | sort -u | tr '\n' ' '
+  fi
+}
+
 REPLY=""
 has_tty() { { true </dev/tty; } 2>/dev/null; }
 ask() {  # ask PROMPT -> REPLY (from the terminal, also when the script itself comes from a pipe)
@@ -84,7 +99,12 @@ ok "Home Assistant's configuration is in $CONFIG_DIR"
 # ---- The Meshtastic integration ------------------------------------------------------------------------------
 NODES=$(render "{{ states.notify | selectattr('attributes.node_id', 'defined') | list | count }}")
 if [ -z "$NODES" ]; then
-  warn "Could not ask Home Assistant about the Meshtastic integration (no access from this app); going on."
+  if [ -n "$(gateways_from_storage)" ]; then
+    ok "The Meshtastic integration is set up"
+  else
+    warn "Could not find the Meshtastic integration. Set it up first (github.com/meshtastic/home-assistant)"
+    warn "if it is not there yet; going on with the files."
+  fi
 elif [ "$NODES" = "0" ]; then
   warn "The Meshtastic integration shows no nodes yet. Set it up first (github.com/meshtastic/home-assistant),"
   warn "with your gateway node connected; the chat needs it. Going on with the files."
@@ -137,8 +157,10 @@ say "3. Your settings"
 if [ -f "$SETTINGS" ]; then
   ok "Kept your $SETTINGS"
 else
-  # The gateway: the node every channel of the integration is reached through.
-  GATEWAYS=$(render "{{ states.notify | selectattr('attributes.gateways', 'defined') | map(attribute='attributes.gateways') | map('list') | sum(start=[]) | map('string') | unique | join(' ') }}")
+  # The gateway: the Meshtastic integration keeps each gateway's node number as its entry's id; else ask
+  # Home Assistant which nodes its channels go through.
+  GATEWAYS=$(gateways_from_storage)
+  [ -n "$GATEWAYS" ] || GATEWAYS=$(render "{{ states.notify | selectattr('attributes.gateways', 'defined') | map(attribute='attributes.gateways') | map('list') | sum(start=[]) | map('string') | unique | join(' ') }}")
   GATEWAY=""
   set -- $GATEWAYS
   if [ $# -eq 1 ]; then
@@ -175,24 +197,9 @@ EOF
   ok "Wrote $SETTINGS"
 fi
 
-# ---- 4. Check and restart ------------------------------------------------------------------------------------
-say "4. Checking the configuration"
-if ! command -v ha >/dev/null 2>&1; then
-  warn "No 'ha' command here: check and restart yourself (Developer tools, YAML, Check configuration, Restart)."
-else
-  if CHECK=$(ha core check 2>&1); then
-    ok "The configuration is good"
-    [ -n "$OLD_PACKAGE" ] && rm -f "$OLD_PACKAGE"
-    say "Restarting Home Assistant (a minute or two)"
-    ha core restart >/dev/null 2>&1 && ok "Restarted"
-  else
-    echo "$CHECK" | tail -15
-    fail "The check failed, so everything is put back as it was. Send the lines above with an issue on GitHub."
-  fi
-fi
-
-say "Home Assistant is ready. Now the screen, in Tessera:"
-cat <<'EOF'
+next_steps() {
+  say "Home Assistant is ready. Then the screen, in Tessera:"
+  cat <<'EOF'
   1. Tessera Screen Manager, Plugins: add a plugin by its link,
      https://github.com/tbonesteakwithtartar/meshtastic-chat , add it to your screen and build.
   2. Settings, Devices & services, ESPHome, your screen, Configure:
@@ -201,3 +208,24 @@ cat <<'EOF'
      in its options choose sensor.mesh_inbox and sensor.mesh_directory.
   To update later: run this script again, then Update the plugin on each screen.
 EOF
+}
+
+# ---- 4. Check and restart ------------------------------------------------------------------------------------
+say "4. Checking the configuration"
+if ! command -v ha >/dev/null 2>&1; then
+  warn "No 'ha' command here: check and restart yourself (Developer tools, YAML, Check configuration, Restart)."
+else
+  if CHECK=$(ha core check 2>&1); then
+    ok "The configuration is good"
+    [ -n "$OLD_PACKAGE" ] && rm -f "$OLD_PACKAGE"
+    next_steps
+    say "Restarting Home Assistant (a minute or two)"
+    echo "  This window loses its connection while it restarts: that is the end of the setup."
+    ha core restart >/dev/null 2>&1 && ok "Restarted"
+    exit 0
+  else
+    echo "$CHECK" | tail -15
+    fail "The check failed, so everything is put back as it was. Send the lines above with an issue on GitHub."
+  fi
+fi
+next_steps
